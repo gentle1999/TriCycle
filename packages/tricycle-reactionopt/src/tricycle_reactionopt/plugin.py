@@ -24,6 +24,7 @@ from .models import (
     ReactionConfigRequest,
     ReactionProfileRequest,
 )
+from .screening import SubstrateScreeningRequest, screen_substrates
 
 
 class ReactionOptPlugin(PluginBase):
@@ -42,6 +43,7 @@ class ReactionOptPlugin(PluginBase):
             "reaction-config.export",
             "reactionopt.profile",
             "reactionopt.enumerate-da",
+            "reactionopt.screen-substrates",
         ),
     )
 
@@ -55,6 +57,29 @@ class ReactionOptPlugin(PluginBase):
         request: dict[str, Any],
         context: ExecutionContext,
     ) -> TaskPlan:
+        if operation == "screen-substrates":
+            screening_request = SubstrateScreeningRequest.from_mapping(request)
+            workdir = context.workdir.resolve()
+            output_dir = (
+                Path(screening_request.output_dir)
+                if screening_request.output_dir
+                else Path(
+                    context.metadata.get("run_dir")
+                    or timestamped_run_directory(workdir / "runs", context.run_id)
+                )
+            )
+            if not output_dir.is_absolute():
+                output_dir = workdir / output_dir
+            return TaskPlan(
+                task_id=f"{context.run_id}/reactionopt/screen-substrates",
+                plugin_id=self.manifest.plugin_id,
+                operation=operation,
+                parameters={
+                    "request": screening_request.to_dict(),
+                    "output_dir": str(output_dir),
+                },
+                metadata={"dry_run": context.dry_run, "source_accessed": False},
+            )
         if operation == "enumerate-da":
             return self.plan_diels_alder_enumeration(
                 DielsAlderEnumerationRequest.from_mapping(request),
@@ -66,6 +91,45 @@ class ReactionOptPlugin(PluginBase):
         if operation != "generate":
             raise InvalidRequestError(f"unsupported ReactionOpt operation: {operation}")
         return self.plan_generate(ReactionConfigRequest.from_mapping(request), context)
+
+    def execute_substrate_screening(
+        self,
+        request: SubstrateScreeningRequest,
+        context: ExecutionContext,
+        plan: TaskPlan,
+    ) -> TaskResult:
+        if context.dry_run:
+            return TaskResult(
+                task_id=plan.task_id,
+                plugin_id=self.manifest.plugin_id,
+                status=TaskStatus.PLANNED,
+                message="Substrate screening planned; no source files read.",
+                metadata=plan.parameters,
+            )
+        result = screen_substrates(
+            request,
+            workdir=context.workdir,
+            output_dir=Path(plan.parameters["output_dir"]),
+        )
+        return TaskResult(
+            task_id=plan.task_id,
+            plugin_id=self.manifest.plugin_id,
+            status=TaskStatus.SUCCEEDED,
+            message=(
+                "Substrate screening finished."
+                if result["complete"]
+                else "Partial screening probe finished."
+            ),
+            outputs=tuple(
+                Artifact(
+                    artifact_id=name,
+                    location=str(Path(result["output_dir"]) / name),
+                    media_type="application/toml" if name.endswith(".toml") else "text/csv",
+                )
+                for name in ("ene.csv", "diene.csv", "inputs.csv", "summary.toml")
+            ),
+            metadata=result,
+        )
 
     def plan_diels_alder_enumeration(
         self,

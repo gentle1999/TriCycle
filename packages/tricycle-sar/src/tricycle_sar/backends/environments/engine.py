@@ -237,6 +237,7 @@ def run_install_command(
             mirror_denied = bool(re.search(r"\b403\b", tail))
             can_switch = (
                 pip_install
+                and "--no-index" not in command
                 and not any(
                     arg in {"--index-url", "-i"} or arg.startswith("--index-url=")
                     for arg in command
@@ -632,6 +633,18 @@ def install_locked(
             else ""
         )
         pip = [str(python), "-m", "pip", "install", "--constraint", str(constraints)]
+        wheelhouse = getattr(args, "wheelhouse", None)
+        if wheelhouse is not None:
+            wheelhouse = wheelhouse.resolve()
+            wheels = sorted(wheelhouse.glob("*.whl"))
+            if not wheels or any(path.is_symlink() or not path.is_file() for path in wheels):
+                raise ValueError("Wheelhouse must contain regular wheel files")
+            state["wheelhouse_sha256"] = {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in wheels
+            }
+            # Change package transport only; the original requirements and
+            # installed base packages still determine dependency resolution.
+            pip += ["--no-index", "--find-links", str(wheelhouse)]
         if profile.get("bootstrap_build_tools", False):
             run(
                 [
@@ -886,6 +899,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--assets-directory", type=Path)
+    parser.add_argument("--wheelhouse", type=Path)
     parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--source-sha256")
     parser.add_argument("--conda-executable", type=Path)

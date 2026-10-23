@@ -56,6 +56,35 @@ def _parser() -> argparse.ArgumentParser:
 
     add_campaign_parser(subparsers)
 
+    regression = subparsers.add_parser(
+        "regression-baseline", help="Plan or prepare a literature regression round for Bohr",
+    )
+    regression.add_argument("action", choices=("plan", "prepare"))
+    regression.add_argument("--request", type=Path, required=True)
+    regression.add_argument("--out-dir", type=Path)
+    regression.add_argument("--expected-plan-sha256")
+    regression.add_argument("--group-config", type=Path)
+    regression.add_argument("--wheelhouse", type=Path)
+    regression.add_argument("--retain-checkpoint", action="store_true")
+    regression.add_argument("--retain-diagnostics", action="store_true")
+    regression.add_argument("--job-group-name")
+    regression.add_argument("--max-run-time", default="120")
+    regression.add_argument("--cpu-threads", type=int, help="OpenMP thread budget for the CPU worker")
+
+    trajectory = subparsers.add_parser(
+        "regression-trajectory", help="Plan or prepare a matched-model regression trajectory for Bohr",
+    )
+    trajectory.add_argument("action", choices=("plan", "prepare"))
+    trajectory.add_argument("--request", type=Path, required=True)
+    trajectory.add_argument("--out-dir", type=Path)
+    trajectory.add_argument("--group-config", type=Path)
+    trajectory.add_argument("--wheelhouse", type=Path)
+    trajectory.add_argument("--job-group-name")
+    trajectory.add_argument("--max-run-time", default="120")
+    trajectory.add_argument("--cpu-threads", type=int, help="OpenMP thread budget for the CPU worker")
+    trajectory.add_argument("--training-timeout-seconds", type=int,
+                            help="Wall-time limit for the entire trajectory training stage")
+
     subparsers.add_parser("plugins", help="list registered implementation components")
     subparsers.add_parser("capabilities", help="list Codex-facing capability manifests")
 
@@ -275,7 +304,7 @@ def _execute_capability(
             dry_run,
             metadata=(
                 {"run_dir": str(target_dir)}
-                if capability_id == "reactionopt.enumerate-da"
+                if capability_id in {"reactionopt.enumerate-da", "reactionopt.screen-substrates"}
                 else {}
             ),
             trace_sink=trace,
@@ -457,6 +486,50 @@ def _resume_command(args: argparse.Namespace, catalog: CapabilityCatalog) -> int
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "regression-trajectory":
+        from tricycle_sampling.regression_prepare import prepare_trajectory
+        from tricycle_sampling.regression_trajectory import (
+            RegressionTrajectoryRequest,
+            plan_trajectory,
+        )
+
+        trajectory_request = RegressionTrajectoryRequest.from_toml(args.request.resolve())
+        if args.action == "plan":
+            _json(plan_trajectory(trajectory_request), indent=2)
+        else:
+            if args.out_dir is None or args.group_config is None:
+                raise InvalidRequestError("prepare requires --out-dir and --group-config")
+            _json({"request": str(prepare_trajectory(
+                trajectory_request, args.out_dir, group_config=args.group_config,
+                group_name=args.job_group_name, max_run_time=args.max_run_time,
+                wheelhouse=args.wheelhouse,
+                training_timeout_seconds=args.training_timeout_seconds, cpu_threads=args.cpu_threads,
+            ))}, indent=2)
+        return 0
+    if args.command == "regression-baseline":
+        from tricycle_sampling.regression_round import (
+            RegressionRoundRequest,
+            plan_round,
+        )
+
+        regression_request = RegressionRoundRequest.from_toml(args.request.resolve())
+        if args.action == "plan":
+            _json(plan_round(regression_request), indent=2)
+        elif args.action == "prepare":
+            from tricycle_sampling.regression_prepare import prepare_round
+
+            if args.out_dir is None or args.group_config is None:
+                raise InvalidRequestError("prepare requires --out-dir and --group-config")
+            if args.expected_plan_sha256 and plan_round(regression_request)["plan_sha256"] != args.expected_plan_sha256:
+                raise InvalidRequestError("Regression round changed since planning")
+            _json({"request": str(prepare_round(
+                regression_request, args.out_dir, group_config=args.group_config,
+                group_name=args.job_group_name, max_run_time=args.max_run_time,
+                wheelhouse=args.wheelhouse,
+                retain_checkpoint=args.retain_checkpoint,
+                retain_diagnostics=args.retain_diagnostics, cpu_threads=args.cpu_threads,
+            ))}, indent=2)
+        return 0
     if args.command == "campaign":
         from .campaign_cli import campaign_command
 

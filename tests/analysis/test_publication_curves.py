@@ -1,6 +1,6 @@
 import pytest
 
-from analysis.sampling.publication_curves import SPACES, full_pool_reference
+from analysis.sampling.publication_curves import SPACES, cohort_comparison, full_pool_reference
 
 
 def endpoints() -> list[dict]:
@@ -26,3 +26,12 @@ def test_partial_pool_or_duplicate_seed_cannot_supply_full_pool_reference() -> N
     points[0]['seed'] = 1
     with pytest.raises(ValueError, match='five complete-pool'):
         full_pool_reference(points, 'latin-hypercube', 1600)
+
+
+@pytest.mark.parametrize('cohort', ['english', 'chinese'])
+def test_comparison_preserves_common_baselines_and_selects_one_intelligent_cohort(cohort: str) -> None:
+    points = [{'cohort': c, 'variant': v, 'seed': 0, 'round_index': 0, 'mae': 1.0, 'cost': 10.0}
+              for c in ['english', 'chinese'] for v in ['latin-hypercube', 'intelligent']]
+    selected = cohort_comparison(points, cohort)
+    assert {(p['cohort'], p['variant']) for p in selected} == {('chinese', 'latin-hypercube'), (cohort, 'intelligent')}
+    assert all(p['mae'] == 1.0 and p['cost'] == 10.0 for p in selected)

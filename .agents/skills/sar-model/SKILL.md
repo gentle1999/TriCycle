@@ -5,6 +5,14 @@ description: Prepare unified SAR model benchmarks and validated backend tasks, i
 
 # SAR Model Tasks
 
+For BEE, XGBoost-ensemble and RF models paired with the Neves/Minot/Souza
+regression acquisition adaptations, follow
+[regression-baseline](../regression-baseline/SKILL.md). Their catalog-backed
+round-model API and shared Bohr environments are documented in the
+[combination guide](../../../docs/regression-baseline-combinations.md);
+they reuse the SAR lifecycle through a separate round workflow, not the
+RxnResid job interface or the default fold-benchmark profile.
+
 `tricycle-sar` owns shared model backends, environments, training/evaluation protocols, preparation, and result archiving. Select models and prepare benchmarks with `get_backend(model)`, `tricycle_sar.preparation`, and `python -m tricycle_sar`. Methods come from package `backends/catalog.json`. Frozen methods mean smoke-validated initialization/training/evaluation scripts reused directly from SAR, without new environments or dependency upgrades.
 
 Batch workers use `backends/workers/unified.sh` and registry-bound Python runners. Do not create model-specific/environment-specific shell forwarders or `tools/` wrappers. Backend preparation directly stages shared execution/collection scripts. Initialization runs `backends/environments/engine.py`, delivered by catalog as `common/sar_model_envs/engine.py`; sampling/local environments share this engine.

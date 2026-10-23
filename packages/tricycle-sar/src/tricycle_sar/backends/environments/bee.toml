@@ -1,0 +1,18 @@
+schema_version = 2
+base_torch = "2.12.1+cu130"
+base_python = "3.12"
+
+[models.bee]
+repository = ""
+revision = ""
+mode = "base-venv"
+package = false
+runtime_only = true
+requirements = ["numpy>=2,<3", "transformers==4.44.2", "rdkit==2026.3.5"]
+source_paths = []
+modules = ["torch", "transformers", "rdkit"]
+require_cuda = true
+
+[framework]
+bootstrap_build_tools = false
+no_build_isolation = false

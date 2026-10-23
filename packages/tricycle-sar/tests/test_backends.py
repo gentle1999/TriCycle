@@ -282,7 +282,11 @@ def test_each_model_has_one_current_method_and_no_historical_sources() -> None:
 
     definition = json.loads(CATALOG.read_text())
     _, registry = resolve_training_registry(CATALOG)
-    assert len(registry["models"]) == len(registry["methods"]) == 11
+    assert len(registry["models"]) == len(registry["methods"])
+    assert set(list_backends(workflow="regression-round")) == {
+        "bee", "minot_xgb", "souza_rf", "chemprop_cgr_ensemble",
+    }
+    assert get_backend("chemprop_cgr_ensemble").environment == get_backend("chemprop_cgr").environment
     assert {model["default_method"] for model in registry["models"].values()} == registry["methods"].keys()
     assert all("variants" not in selection for selection in definition["models"].values())
     assert all("version" not in method and "versions" not in method for method in registry["methods"].values())

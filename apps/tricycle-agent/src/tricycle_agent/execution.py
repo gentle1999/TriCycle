@@ -39,6 +39,7 @@ from tricycle_reactionopt import (
     ReactionConfigRequest,
     ReactionOptPlugin,
     ReactionProfileRequest,
+    SubstrateScreeningRequest,
 )
 from tricycle_rits import OpenSshRitsGateway, RitsPlugin, RitsSshGateway, RitsSshPlugin
 from tricycle_sampling import SamplingPlugin, SamplingRequest
@@ -156,6 +157,12 @@ class CapabilityDispatcher:
                 status=TaskStatus.SUCCEEDED,
                 message="ReactionOpt configuration generated",
                 metadata={"capability_id": capability_id, "config": config.to_dict()},
+            )
+
+        if capability_id == "reactionopt.screen-substrates":
+            component = self._as(provider, ReactionOptPlugin)
+            return component.execute_substrate_screening(
+                SubstrateScreeningRequest.from_mapping(request), context, planned
             )
 
         if capability_id == "reactionopt.enumerate-da":

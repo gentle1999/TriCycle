@@ -10,6 +10,8 @@ from .models import (
     ReactionProfileRequest,
 )
 from .plugin import ReactionOptPlugin
+from .screening import SubstrateScreeningRequest
+from .screening_rules import ScreeningRules
 
 if TYPE_CHECKING:
     from .reaction_profile import (
@@ -83,6 +85,8 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "ScreeningRules",
+    "SubstrateScreeningRequest",
     "ConformerSamplingConfig",
     "DielsAlderEnumeration",
     "DielsAlderEnumerationRequest",

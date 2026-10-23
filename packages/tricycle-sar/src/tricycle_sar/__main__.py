@@ -25,7 +25,9 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("results", help="Verify results, prepare training inputs or index assets")
     commands.add_parser("benchmark", help="Prepare, check, collect or publish benchmarks")
-    commands.add_parser("list")
+    listing = commands.add_parser("list")
+    listing.add_argument("--workflow", choices=("benchmark", "regression-round", "all"),
+                         default="benchmark")
     commands.add_parser("validate")
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--model", required=True)
@@ -65,7 +67,8 @@ def main() -> None:
             )
         }
     elif args.command == "list":
-        result = [get_backend(model).environment | {"model": model} for model in list_backends()]
+        result = [get_backend(model).environment | {"model": model}
+                  for model in list_backends(workflow=args.workflow)]
     else:
         from tricycle_core.training_protocol import resolve_training_registry, training_method
 

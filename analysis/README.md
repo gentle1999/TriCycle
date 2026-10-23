@@ -18,6 +18,7 @@ New analysis outputs belong in `reports/<topic>/<report-id>/`, outside source ru
 | `sampling/rxnresid_active_learning_analysis.py` | Cost correction, merging, and plotting of downloaded sampling trajectories |
 | `sampling/reaction_collection_distribution.py` | Offline distributions of reaction collections, route coverage, and costs |
 | `sampling/cost_efficiency_audit.py` | Reconstruct recorded pair costs, stage-wise gains, threshold attainment and matched-budget errors without model execution |
+| `sampling/ts_workflow_costs.py` | Attribute recorded AutoDE TS Gaussian costs to complete searches and final exported TS identities |
 
 Use the specific analysis modules below; no `tools/` forwarding entry points are maintained. `tricycle-sampling` owns structural features, validation feedback, cost metrics, and runtime summaries for online exploration. `tricycle-reaction-db` owns database substrate identity adaptation.
 
@@ -76,6 +77,21 @@ uv run --project analysis --locked python -m analysis.sampling.publication_curve
   --snapshot /path/to/snapshot.json --pool-pairs 1600 --out-dir /path/to/new-curves
 ```
 
+To overlay only the intelligent curves from the three spaces on shared cost and
+MAE axes, use an existing full-curve report and a new output directory:
+
+```bash
+uv run --project analysis --locked python -m analysis.sampling.intelligent_overlay \
+  --report-dir /path/to/corrected-sampling-report --out-dir /path/to/new-overlay
+```
+
+The default `--cohort latest` uses the English intelligent policy; `historical`
+selects the historical policy with its recorded recovery. The renderer verifies
+the source curve table against the report inventory and copies its means, sample
+SDs, and seed coverage without recomputing them. Curves retain absolute CPU cost
+domains and end at their observed endpoints. Exports include PNG/PDF/SVG/TIFF,
+the plotted source table, a caption, and a provenance audit.
+
 Set `--pool-pairs` to the number of substrate pairs in the experiment's full sampling pool. Dashed references show the mean final MAE of the five LHS seeds after exhausting the pool; they are empirical references, not pure computational error or theoretical lower bounds. Curves use means and sample SDs of the latest observed checkpoint at each shared cost, without extrapolation. Solid segments include five seeds; dotted segments have fewer seeds. Both combined and individual three-space figures use a full-canvas ratio of 4:1.5. Exports include editable SVG, PDF, 600 dpi PNG/TIFF, curve data, per-seed first-attainment costs, method references and adaptation notes, captions, and snapshot hashes.
 
 Audit intelligent sampling routes with `python -m analysis.sampling.route_audit --snapshot /path/to/snapshot.json --out-dir /path/to/new-audit`. Include only decisions whose next-round outcomes are complete in the snapshot. Verify accepted responses, input hashes, selected IDs, and the next round's actual revealed results; replay both the current and previous formulas on the current pool. Initialization and controller-driven selection of all remaining candidates are not agent decisions. Stage statistics are averaged within each seed first, then equally across available seeds, retaining round and seed counts per stage. Late-stage statistics from partial trajectories must not be presented as complete five-seed results.
@@ -108,3 +124,47 @@ This verifies all path-level predictions and acquisition costs before producing
 paired English/Chinese curves and budget tables. See
 [reproducible result packages](../docs/reproducible-results.md) for export,
 verification, target precision, and scientific-versus-delivery identity semantics.
+
+Add `--full-curves` to `analysis.sampling.published_report` to render both the
+latest English and historical intelligent policies against shared baselines,
+including three-space/individual curves, residual panels and threshold-cost
+tables. Packages produced by `tricycle_sampling.replay.published reaccount` use
+their revised realized-cost pools; original acquisition priors and decisions
+remain unchanged. Costs with missing file contributions sum known CPU time and
+retain coverage metadata. See [retrospective CPU accounting](../docs/reproducible-results.md#retrospective-cpu-accounting).
+
+Matched-model regression trajectories can be plotted from verified compact worker
+results with `python -m analysis.sampling.regression_trajectories --results
+/path/to/results ... --out-dir /path/to/new-report --title 'Sampling trajectories'`
+in the locked analysis environment. It verifies predictions, costs and label
+chronology through the sampling runtime API, and checks shared evaluation inputs
+and paired initialization before rendering MAE and RMSE against attempted pairs
+and cumulative pair cost. Thin lines retain individual seeds; bold means and
+sample-SD bands use the latest affordable checkpoints only within each method's
+common seed coverage, without interpolation or extrapolation. Exports include
+PNG/PDF/SVG, raw checkpoints, aggregate values, endpoint statistics and provenance.
+Use an explicit title identifying synthetic data when rendering smoke runs.
+
+To overlay the four regression baselines with the latest English intelligent
+sampling policy in the DPA-finetuned space, use
+`python -m analysis.sampling.regression_comparison --baseline-report
+/path/to/regression-report --sampling-package /path/to/published-sampling
+--out-dir /path/to/new-comparison` in the locked analysis environment. The renderer
+checks frozen report hashes, verifies the published metrics and costs, and checks
+GT identities, original labels and zero-shot cost-table consistency. It applies
+the same five-seed, latest-affordable-checkpoint aggregation to all methods and
+labels their different spaces. The comparison retains original metric precision
+and reports its effect; it does not isolate acquisition strategy from model or
+proxy-space differences.
+The combined GT-error/cost figure uses the established compact Arial style with
+no grid, a logarithmic MAE axis (ticks 0.5, 1, 2, 4, 8), and editable vector text.
+Means and sample SD remain on the original MAE scale. PNG and TIFF exports use
+600 dpi; SVG and PDF are also included.
+
+`analysis.sampling.regression_package` exports the mixed regression/intelligent
+comparison as a portable observation and figure package. See
+[reproducible results](../docs/reproducible-results.md#mixed-sar-regression-baseline-figure-packages)
+for inputs and the standalone verify/redraw commands. Scientific extraction and
+validation live in `tricycle_sampling.regression_results`; the one canonical
+standalone renderer is `analysis.sampling.regression_figure` and is also used by
+the in-repository comparison command.

@@ -1,0 +1,10 @@
+source_dir = "/Users/hx_group/mnt/hong_nas/public_resource/MLDatasets/zinc_stock"
+input_glob = "*/*.smi"
+reference_notebook = "http://nas.asymcatml.net:13000/tmj/TriCycleAgent-MoleculeBase/src/commit/b190f007aa757d9f3445bb22825a90e6cf67ce13/notebooks/screen.ipynb"
+
+# Omit max_records for the complete source space. A limit marks output partial.
+# Output defaults to the task run directory, under screening/.
+[rules]
+version = "da-substrates-v3"
+allowed_elements = ["C", "H", "O", "N", "F", "Cl", "S", "P"]
+max_alkyl_carbons = 2

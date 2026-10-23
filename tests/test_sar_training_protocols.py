@@ -35,9 +35,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_current_methods_have_verified_full_training_inputs() -> None:
     manifest, registry = resolve_training_registry(LOCK)
-    assert len(registry["models"]) == 11
+    assert {"bee", "minot_xgb", "souza_rf"} <= registry["models"].keys()
     assert registry["schema"] == "tricycle.sar.backends/v2"
-    assert len(registry["methods"]) == 11
+    assert len(registry["methods"]) == len(registry["models"])
     assert "validation_reference" not in registry
     for method_id, method in registry["methods"].items():
         verified = training_method(manifest, registry, method["model"], method_id)

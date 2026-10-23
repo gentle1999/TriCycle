@@ -19,7 +19,7 @@ from analysis.sampling.language_comparison import paired_budgets, write_report
 from analysis.sampling.replay_sampling_panels import SPACES, summarize
 
 
-def rebuild(package: Path, output: Path) -> dict:
+def rebuild(package: Path, output: Path, *, full_curves: bool = False) -> dict:
     verification = verify(package)
     output.mkdir(parents=True, exist_ok=False)
     manifest = read(package / 'manifest.json')
@@ -89,12 +89,60 @@ def rebuild(package: Path, output: Path) -> dict:
     table(output / 'paired-curve-data.csv', curves)
     recovered = any(item.get('cohort') == 'chinese' and item.get('prompt_language_after_recovery') == 'english'
                     for item in interventions)
-    plot(curves, output, historical_recovered=recovered)
+    plot(curves, output, historical_recovered=recovered, accounting=manifest['cost'])
+    if full_curves:
+        render_all_comparisons(package, output, manifest, points, statuses)
     return {'verification': verification, 'paired_budget_cells': len(summaries),
             'complete_budget_cells': sum(s['coverage'] == 'complete' for s in summaries)}
 
 
-def plot(curves: list[dict], output: Path, *, historical_recovered: bool = False) -> None:
+def render_all_comparisons(package: Path, output: Path, manifest: dict,
+                           points: list[dict], statuses: list[dict]) -> None:
+    from analysis.sampling.publication_curves import build, cohort_comparison
+    from analysis.sampling.replay_sampling_panels import render as render_panels
+    from analysis.sampling.threshold_cost import compare
+    from analysis.sampling.threshold_cost import render as render_thresholds
+
+    pools = package / ('data/accounting-pools' if 'cost_revision' in manifest else 'data/pools')
+    sizes = {len(rows(p)) for p in pools.glob('*.csv')}
+    if len(sizes) != 1:
+        raise ValueError('Publication curves require equal declared pool sizes across spaces')
+    pool_pairs = sizes.pop()
+    for cohort, name in (('english', 'latest'), ('chinese', 'historical')):
+        local = cohort_comparison(points, cohort)
+        summaries, residuals = summarize(local)
+        snapshot = {'evaluation_scope': manifest['evaluation_scope'], 'points': local,
+                    'statuses': cohort_comparison(statuses, cohort),
+                    'summaries': summaries, 'residuals': residuals,
+                    'reference': 'predictive-uncertainty',
+                    'snapshot_at': datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(),
+                    'source_hashes': {str(package / 'SHA256SUMS'): file_sha256(package / 'SHA256SUMS')},
+                    'accounting': manifest['cost'],
+                    'comparison_label': ('English intelligent policy' if cohort == 'english'
+                                         else 'Historical intelligent policy (with recovery)'),
+                    'cohort_policy': 'Shared historical baselines; explicitly selected intelligent cohort.'}
+        folder = output / f'{name}-comparison'
+        write_json(folder / 'snapshot.json', snapshot)
+        table(folder / 'checkpoints.csv', local)
+        table(folder / 'mae-by-cost.csv', summaries)
+        table(folder / 'paired-residuals.csv', residuals)
+        render_panels(snapshot, folder)
+        build(folder / 'snapshot.json', output / f'{name}-curves', pool_pairs)
+        thresholds = output / f'{name}-thresholds'
+        thresholds.mkdir()
+        targets = [5., 4., 3., 2., 1.]
+        hits, statistics, comparisons = compare(local, targets)
+        for filename, records in (('first-hits', hits), ('cost-summary', statistics),
+                                  ('intelligent-comparison', comparisons)):
+            table(thresholds / f'{filename}.csv', records)
+        render_thresholds(statistics, targets, thresholds)
+        write_json(thresholds / 'audit.json', {
+            'snapshot_sha256': file_sha256(folder / 'snapshot.json'), 'thresholds': targets,
+            'accounting': manifest['cost'], 'comparisons': comparisons,
+            'contract': 'First observed attainment, same five seeds, sample SD, no interpolation or imputation.'})
+
+
+def plot(curves: list[dict], output: Path, *, historical_recovered: bool = False, accounting: str = '') -> None:
     with plt.rc_context({'font.family': 'DejaVu Sans', 'font.size': 9, 'axes.spines.top': False,
                          'axes.spines.right': False, 'svg.fonttype': 'none', 'pdf.fonttype': 42}):
         fig, axes = plt.subplots(3, 3, figsize=(12, 8), sharex='col', layout='constrained',
@@ -117,7 +165,7 @@ def plot(curves: list[dict], output: Path, *, historical_recovered: bool = False
             axes[2, column].step(x, n, where='post', color='#475569', linewidth=1.2)
             axes[2, column].set_ylim(0, 5.5)
             axes[2, column].set_yticks([0, 3, 5])
-            axes[2, column].set_xlabel('TS sampling cost (10³ core-hours)')
+            axes[2, column].set_xlabel('Sampling CPU cost (10³ core-hours)')
             axes[0, column].set_title(title, loc='left')
             axes[0, column].set_yscale('log')
             for row in range(3):
@@ -138,6 +186,7 @@ def plot(curves: list[dict], output: Path, *, historical_recovered: bool = False
         'or best-so-far selection is used. The MAE axis is logarithmic; arithmetic summaries use raw values. '
         'The x-axis excludes model/agent overhead. This is a policy comparison with execution interventions '
         'and uncontrolled model-service variability, not a causal estimate of language alone. '
+        + accounting + ' '
         + ('Recovered historical intelligent trajectories use English decisions after the documented recovery '
            'boundaries; these are mixed-policy curves, not pure Chinese controls. ' if historical_recovered else '') + '\n')
 
@@ -146,8 +195,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--result-dir', type=Path, required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
+    parser.add_argument('--full-curves', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(rebuild(args.result_dir.resolve(), args.out_dir.resolve()), indent=2))
+    print(json.dumps(rebuild(args.result_dir.resolve(), args.out_dir.resolve(), full_curves=args.full_curves), indent=2))
 
 
 if __name__ == '__main__':

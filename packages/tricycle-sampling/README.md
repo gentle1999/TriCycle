@@ -26,6 +26,17 @@ diagnostics. Partial sums retain missing counts and do not satisfy strict cost
 preparation. Use the pinned paths with explicit `requested_total_core_hours`;
 no separate environment-variable resource override is needed.
 
+Five opt-in paired regression baselines are available as
+`neves-regression-rbmal`, `minot-regression-bald`, `souza-regression-kb`,
+`chemprop-cgr-bald`, and `chemprop-cgr-kb`.
+They train their own SAR models through
+`tricycle-agent regression-baseline plan|prepare`, with separate revealed/pool
+inputs. Preparation reuses SAR's Bohr worker and request builder; training and
+sampling run together on Bohr, including Souza's KB refits.
+See [regression combinations](../../docs/regression-baseline-combinations.md).
+They are listed in `REGRESSION_COMBINATION_STRATEGIES`; the existing
+`LITERATURE_BASELINE_STRATEGIES` matched RxnResid profile remains unchanged.
+
 `tricycle-sampling` selects the next reaction batch from an explicit candidate pool and provides preparation, supervision, decisions, and auditing for multiround SAR sampling replay. Model training and inference use shared `tricycle-sar` interfaces; remote jobs run through an injected Bohr adapter.
 
 ## Replay entry points
@@ -35,6 +46,12 @@ Use `python -m tricycle_sampling.active_learning` to prepare, submit, and collec
 Prepare a standalone agent-authored acquisition inference worker with `python -m tricycle_sampling.acquisition_worker --prepare-bundle <directory>`, which delivers the package and `run.sh`; then add the request, checkpoint, and input table. Bohr runs `bash run.sh <request.toml>`. Model-signal generation, integrity checks, and validation-set metrics execute inside the package.
 
 Database export/substrate adaptation use `python -m tricycle_reaction_db.pools export|adapt`; offline distribution statistics use `analysis.sampling.reaction_collection_distribution`.
+
+For retrospective CPU corrections, `python -m tricycle_sampling.replay.published reaccount`
+joins a verified reaction-db CPU ledger to all recorded acquisitions. It creates
+separate accounting pools and changes only realized checkpoint costs, preserving
+original decisions, priors, labels, pools, and prediction bytes. See
+[retrospective CPU accounting](../../docs/reproducible-results.md#retrospective-cpu-accounting).
 
 Runtime implementation lives in [replay/](src/tricycle_sampling/replay/) and depends on neither repository `tools/` nor `tricycle-exploration`. The basic sampling API depends only on core; replay controllers use optional dependencies in `tricycle-sampling[replay]`. Workspace commands:
 
@@ -81,7 +98,43 @@ that the transition committed. Recovery always reads `state.json`.
 
 New comparisons use five literature baselines, each tied to a different primary reference. The baselines and intelligent strategy share the experimental workflow, varying only the selection strategy. See [methods and references](../../docs/sampling-baselines.md) for literature evidence and [unified sampling experiments](../../docs/mae-intelligent-sampling.md) for operations.
 
+## Codex decision-call diagnostics
+
+Replay decision calls request Codex JSONL output with `--json`. Both ordinary
+directories and live SQLite record containers retain the following task-owned
+records; review calls use the `review-` prefix:
+
+| Record | Meaning |
+| --- | --- |
+| `agent-launch.json` | Task, exact prompt and response-schema hashes, resolved executable path, explicit model/tool settings, and candidate config/guidance file fingerprints |
+| `agent-events.jsonl` | Original stdout events, streamed as they arrive |
+| `agent.log` | Original stderr diagnostics; older runs may have combined stdout and stderr here |
+| `agent-events-summary.json` | Observed thread IDs, event counts, last turn event, reported token totals, and malformed/partial-line count |
+| `agent-exit.json` | Process exit status and timing; existing recovery semantics apply |
+
+The launch record fingerprints candidate user and ancestor configuration, hook
+definitions, and AGENTS files without copying their contents. It does not read
+credential files, resolve effective Codex settings, inventory plugin/skill/hook
+implementations, or prove that a candidate file was loaded. The executable path
+is not a pinned runtime version. CLI overrides remain in the invocation record.
+No model request or subprocess is made to produce these diagnostic records.
+
+Event summaries tolerate unknown events and truncated JSON. Missing token counts
+remain unknown; totals cover only fields actually reported by completed turns
+and do not establish full usage for a failed call. Raw events are retained.
+Events and summaries do not establish scientific acceptance, trigger retries,
+or replace task-hash, formula, and full-pool validation. Authentication and timeout
+classification continues to inspect original diagnostics and events under the
+existing bounded recovery policy.
+
+Timeout and rejected-attempt archives move launch, event, and summary records
+with the corresponding proposal/review evidence. Interrupted-process recovery
+summarizes any saved events without calling Codex again. These source changes
+remain subject to the existing controller/persistence integrity checks: do not
+refresh frozen experiment hashes or restart old runs to enable telemetry.
+
 ## Comparison set and sources
+
 
 `LITERATURE_BASELINE_STRATEGIES` defines the following order. Primary references document use in papers from the last five years; implementation records describe adaptations to TriCycle.
 
@@ -247,6 +300,13 @@ Custom strategies implement `SamplingStrategy.name` and `select(candidates, budg
 
 ## Checks
 
+Matched-model literature baselines use `regression_round` for one fit/acquisition
+and `regression_trajectory` for closed-pool cumulative replay. Both are delivered
+through the same SAR/Bohr preparation in `regression_prepare`. The trajectory
+ledger binds exact per-round partitions, selections and evaluation predictions;
+its verifier recomputes errors and unique-pair costs before offline plotting.
+See [requests, execution and compact records](../../docs/regression-baseline-combinations.md).
+
 ```bash
 uv run --frozen --all-packages pytest packages/tricycle-sampling/tests
 ```
@@ -300,3 +360,14 @@ for environment configuration, source-bound amendments, and recovery commands.
 Use `tricycle_core.record_io` for logical paths; ordinary `Path` I/O cannot read
 keys inside a native seed container. Scientific inputs and checkpoints remain
 verified shared assets. Existing scientific algorithms and retry budgets apply.
+
+### Portable mixed-SAR observations
+
+`regression_results.export` combines verified baseline trajectory ledgers with
+selected published intelligent trajectories, retaining shared GT, lossless
+predictions, acquisitions, CPU accounting, input/configuration bindings and actual
+per-round model settings. `substrates_csv` must match the recorded input hash.
+`regression_results.verify` independently recomputes scientific observations using
+only exported files and NumPy. Analysis assembles figures and delivery files; the
+runtime package never imports analysis code. See
+[reproducible results](../../docs/reproducible-results.md#mixed-sar-regression-baseline-figure-packages).

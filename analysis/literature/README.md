@@ -1,0 +1,320 @@
+# Offline Diels–Alder literature inventories
+
+These modules prepare retrospective, source-bound inventories. They do not decide
+runtime sampling eligibility or alter project screening rules.
+
+`connectivity_coverage.py` builds the primary historical reference with stereo
+removed on both sides while retaining isotopes, formal charge, fragments and
+bond orders. Ordered roles remain separate. It exports source stereo variants
+and provenance, connectivity pairs and a nonchiral ECFP6 reference. The runtime
+`evaluate_historical_connectivity` diagnostic evaluates the remaining policy
+without R08; it cannot establish inventory overlap. Stock overlap stays null
+when no inventory was measured. Strict ZINC admission still requires R08.
+
+Use the package import paths shown below and invoke this module with `--release`,
+`--request` and an empty `--out`. Validate with
+`tests/analysis/test_da_connectivity_coverage.py`. Existing chiral embeddings
+and original source annotations remain unchanged.
+
+`structure_preferences.py` describes the retained historical ene/diene space,
+deduplicating molecules separately by source role. It exports molecular motif
+prevalence by experimental/computational source, per-publication balanced
+prevalence, descriptor distributions, scaffolds, motif pair co-occurrences, and
+first-failure coverage under the unchanged runtime substrate screener. Motifs
+are nonexclusive molecular presence tests, not assigned reacting centers or
+evidence of favorable reactivity. Input-only and catalyst-unconfirmed records
+cannot enter this analysis. Its reference ECFP6 archive contains one radius-three,
+2048-bit chiral fingerprint per role/molecule. Empty Murcko scaffolds do not
+identify a shared acyclic reaction core.
+Its strict rule replay includes R08 and must not be called historical overlap;
+use the separate connectivity comparison for that purpose.
+
+Run from the checkout, making the owning runtime package interfaces available
+to the isolated analysis environment:
+
+```bash
+PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricycle-reactionopt/src \
+uv run --project analysis --locked python -m analysis.literature.structure_preferences \
+  --release /path/to/retained-report --request configs/zinc-substrate-screening.toml \
+  --out /path/to/new-structure-audit
+```
+
+This command does not inspect the NAS or modify the request. Report authoring
+and proposed screening changes remain separate from runtime policy. Validate
+motif semantics, aromatic matching, molecule deduplication and paper weighting
+with `tests/analysis/test_da_structure_preferences.py` using the same package
+import paths.
+
+`paper_report.py` prepares a Markdown report with per-publication observation
+counts, evidence tiers, resolved endpoint sets, projected pairs, reported scope
+and source reuse notes. It includes the annotated bibliography, linked papers,
+repository identifiers and unresolved literal source identifiers. Empty counts
+mean no extracted rows, not zero reactions in the paper. Shared citations and
+reused datasets make per-paper contributions nonadditive. Supplementary DOI
+suffixes are linked to their parent paper, while truncated DOI strings are never
+completed by guessing. Cached bibliographic metadata is used without starting a
+new literature search.
+
+Explicit method descriptions classify experimental kinetics compilations as
+experimental even when their historical export container says `Computed`.
+Classification corrections are recorded by source record ID. The report writes
+an optional pair-category override for the existing projection renderer; its
+pair IDs, ordered molecules and observation IDs must match the frozen projection
+input exactly. Figures can be written to the report without refitting embeddings:
+
+```bash
+uv run --project analysis --locked python -m analysis.literature.paper_report \
+  --out /path/to/new-paper-report
+uv run --project analysis --locked python -m analysis.literature.projections render \
+  --out /path/to/existing-projections --figure-dir /path/to/new-paper-report/figures \
+  --pairs-override /path/to/new-paper-report/projection-source-categories.json
+```
+
+Validate citation normalization, evidence-tier accounting and projection source
+categories with `tests/analysis/test_da_paper_report.py` and
+`tests/analysis/test_da_projections.py`.
+
+`catalyst_review.py` applies an explicitly reviewed, checksum-bound evidence
+specification when the user selects a catalyst-only inclusion rule. It preserves
+historical structure and mechanism flags, separates substrate-only reconstructed
+inputs from completed data, retains previously screened observations without
+claiming a fresh audit, and leaves incomplete catalyst evidence unresolved.
+Computational absence of a catalyst is scoped to the modeled system. A review
+cannot turn a substrate-only model into evidence of catalyst-free experimental
+conditions. Unknown pending source groups and changed evidence hashes fail closed.
+Retained Lording TS models require an exact native atom-composition match to their
+two substrate molecules, preventing blanket inclusion of catalytic comparisons.
+
+```bash
+uv run --project analysis --locked python -m analysis.literature.catalyst_review \
+  --specification /path/to/review-specification.json \
+  --report-dir /path/to/existing-paper-report --out /path/to/new-catalyst-review
+```
+
+Outputs include all reaction rows with separate catalyst decisions, evidence
+records, per-source counts, an English Markdown report and an audit. Validate
+the decision boundary with `tests/analysis/test_da_catalyst_review.py`.
+
+`retained_release.py` publishes only `include_data` observations from an existing
+catalyst review when uncertain records are to be removed. It writes one current
+reaction CSV, fresh per-publication counts, and a Markdown report. Excluded
+observations and reconstructed input candidates go to a separate audit directory.
+It consumes the cached bibliography without acquiring new literature. Both output
+directories must be empty. Preserve the preceding release before replacing it.
+
+```bash
+uv run --project analysis --locked python -m analysis.literature.retained_release \
+  --source-review /path/to/reaction-catalyst-review.csv \
+  --bibliography /path/to/paper-contributions.json \
+  --projections /path/to/existing-projections \
+  --out /path/to/new-retained-report --exclusions /path/to/excluded-record-audit
+```
+
+The renderer's `--retained-records /path/to/reactions.csv` option removes absent
+observation IDs and recomputes all pair provenance and source memberships. It
+preserves the saved ordered molecules and coordinate indices. The displayed
+subset is not refitted: captions and audits distinguish the original embedding
+fit from the current displayed records. Retained observations without typed
+independent molecular roles stay in the table and omission ledger. Validate
+provenance trimming and eligibility boundaries in `test_da_projections.py`.
+
+`projections.py` prepares descriptive ECFP6 projections of recoverable,
+intermolecular ene/diene pairs from a consolidated summary and its provenance
+ledger. It reads typed molecular fields from the bound original records, never
+interprets source compound codes as SMILES, removes atom-map labels while
+retaining supplied stereo/charge/fragments, and collapses repeated observations
+at the ordered canonical reactant-pair level. Source issues, missing molecular
+graphs and whole-reactant intramolecular cases are exported as omissions.
+Accepted and pending observations remain included. Rendering uses only two
+source colors: experimental and computational. Reconstructed enumerated inputs
+share the computational color. Pairs with both source types use two-color
+markers, and legend counts report nonexclusive memberships. Original inventory
+categories and evidence status remain preserved independently of display colors.
+
+The role-specific radius-three, 2048-bit Morgan fingerprints include chirality
+and are concatenated to 4096 bits. Centered, unwhitened PCA is fitted without
+variance scaling. Its first 50 scores feed both Euclidean t-SNE and UMAP; these
+nonlinear views do not use Tanimoto distance. Fixed seeds, actual dependencies,
+parameters, retained variance, pair-to-source links, omission reasons and output
+hashes accompany PNG/SVG/PDF figures and coordinates. A projection is a
+descriptive view, not evidence of reaction feasibility or complete literature
+coverage. Preparation rejects nonempty output directories and completed
+embedding results cannot be silently overwritten.
+
+Run preparation, projection and rendering in sequence from the repository root:
+
+```bash
+uv run --project analysis --locked python -m analysis.literature.projections prepare \
+  --summary /path/to/workbook-data.json --provenance /path/to/summary-provenance.json \
+  --root /path/to/TriCycle --out /path/to/new-projections
+uv run --project analysis --locked --with scikit-learn==1.9.1 --with umap-learn==0.5.12 \
+  python -m analysis.literature.projections project --out /path/to/new-projections
+uv run --project analysis --locked python -m analysis.literature.projections render \
+  --out /path/to/new-projections
+```
+
+The projection-only dependencies use a task-local uv overlay; the shared analysis
+environment and lockfile are preserved. Validate pair identity, role ordering,
+compound-code exclusion and mixed provenance with
+`tests/analysis/test_da_projections.py`.
+
+- `da_space.py` reads downloaded mapped reaction tables, substituent-code tables,
+  TCO/tetrazine records and CIMtools RDF. It preserves source provenance, separates
+  mechanism evidence tiers, and exports source identities plus a connectivity
+  projection. Graph topology establishes a reaction class, never concertedness.
+- `pdf_evidence.py` extracts Ravasco SI table cells using character positions to
+  preserve decimal points and minus signs. Run with PyMuPDF in an isolated
+  environment; it is not a runtime dependency.
+- `ravasco_inventory.py` retains source-coded kinetics and provisional
+  coordinate-derived molecular graphs. Unknown charges, ambiguous labels and
+  Eyring inconsistencies remain unresolved rather than being imputed.
+- `report.py` builds an English searchable HTML report and RIS bibliography from
+  explicit metadata, curator annotations and extracted inventories.
+- `expansion.py` inventories additional Gaussian ground states, reconstructed
+  AMADAR input cuts and named polymer-building-block energy rows. It preserves
+  unresolved pathway and source-ID joins separately from the accepted space.
+  An archive member or a retro-DA graph is not proof of a successful concerted
+  calculation. Run with `--source /path/to/sources --out /path/to/new-expansion`.
+- `reaction_table.py` joins original products to the extracted inventory and
+  exports reaction-level CSV tables plus a full observation JSONL ledger. It
+  merges source citations at the same chemical/evidence resolution, preserves
+  method-specific measurements, and keeps missing products and unverified
+  mechanisms outside the main reaction table.
+  Intermolecular source-complex pathways retain literal, complex-referenced
+  Gibbs quantities independently of absolute coordinate energies. Native
+  reactant components and supplied product graphs must match exactly;
+  absent method-specific product geometries remain pending. Source mechanism
+  reviews and full mode/IRC audits are separate evidence, and a product from
+  another method or a later cascade stage must not complete the record.
+  Native TSs with independently transcribed two-dimensional scheme products
+  may be retained as pending associations. This does not create an optimized
+  product geometry, count an unprovided mode list, or turn composite 0 K/H/G
+  quantities into electronic energies or activation barriers. Source catalytic
+  exclusions and endpoint element/isotope/charge checks remain explicit.
+  Run with `--data /path/to/data-root --out /path/to/new-table-report`.
+  `reaction_workbook.mjs` formats its `workbook-data.json` with the separately
+  installed Artifact Tool runtime; no project runtime package depends on it.
+  An optional third argument chooses the output workbook filename.
+  A sheet specification can supply `numberFormats` keyed by numeric column
+  name when source-specific energy precision differs from the default format.
+- `experimental_table.py` exports manually source-bound experimental scope
+  observations and checksum-verified kinetic measurements. Yield type,
+  failed tests, work-up product stage and unresolved source identities remain
+  explicit; unreviewed mechanism records stay in a separate worksheet.
+  Curated rates retain units, reported uncertainties and direct versus
+  competition-derived measurement methods. Conversion and bounded reaction
+  times are separate from product yields.
+  Run with `--data /path/to/data-root --curated /path/to/curated-scope.json
+  --out /path/to/new-experimental-report`.
+  Optional paired `--kinetic-fits` and `--arrhenius-fits` JSON inputs add
+  source-fit worksheets. Kinetic fits join an existing `experiment_record_id`
+  and `arrhenius_fit_id`; Arrhenius groups retain their reported temperature
+  subset. Alternative orders fitted to one conversion series do not increase
+  the experiment count. Apparent coefficients retain source units and are
+  not automatically promoted to molecular second-order constants. Native
+  forward/reverse material rates may be retained alongside normalized k2.
+  Digitized intramolecular substrates stay in `tethered_reactant_smiles`,
+  with `topology=intramolecular` and no independent ene/diene SMILES. The
+  exporter checks endpoint atom/isotope/charge balance; source scheme
+  connectivity and stereochemical resolution must remain explicitly distinct.
+- `reaction_qm.py` scans a checksum-verified mixed reaction CSV in both directions
+  for isolated intermolecular or tethered 4+2 graph changes. It preserves source
+  atom maps, direction and thermochemical fields. Graph matches and the source's
+  reported IRC verification remain separate evidence.
+  The shared `da_space.resonance_forms` helper preserves explicit alternative
+  Kekule bond orders; re-kekulizing supplied forms can erase alternatives.
+  The scanner retains its aromatic-only search and 32-form limit. Saturation
+  is reported as unresolved. Historical extraction records are not overwritten
+  when auditing representation changes. All distinct mapped six-atom paths
+  participate in the uniqueness check, including alternatives with the same
+  unmapped substrate identity. Historical ambiguous records may be supplied
+  to `reaction_table.py` with `classification_status` set to
+  `pending_ambiguous_resonance_centers` and an explicit `classification_audit`
+  locator. These remain in Pending with their earlier role/map fields marked
+  provisional. Unknown classification values are rejected.
+- `acquire_ranges.py` retrieves an explicitly supplied public asset using bounded
+  HTTP byte ranges, preserves interrupted transfers, and verifies publisher size
+  and MD5 before making the final file available for extraction.
+- `ts_inventory.py` transcribes single-column TS coordinates and absolute
+  electronic energies from extracted SI text. A checksum-bound, externally
+  reviewed scheme specification supplies selected blocks, atom order and bond
+  edits. Reactant connectivity must agree across supplied cutoffs. Products
+  retain the scheme evidence tier; no endpoint optimization, unreported stereo,
+  activation barrier or additional substrate combination is inferred.
+  Run with `--source /path/to/si.txt --pdf /path/to/si.pdf
+  --spec /path/to/reviewed-scheme.json --out /path/to/new-inventory`.
+- `positioned_ts.py` recovers multi-column TS evidence from positioned PDF
+  characters using an externally supplied layout and checksum binding. It
+  checks literal block and atom counts, follows same-column page continuations,
+  and assigns source cases by table-row position. Reviewed numeric token joins
+  must preserve the original digits. Absolute electronic energies and ZPVE remain
+  separate; failed neutral graph recovery, missing products, frequency counts,
+  and discrepancies with reported inventory sizes stay explicit. Recovered
+  connectivity projections do not resolve source E/Z or product stereochemistry.
+  Run with `--positioned /path/to/positioned-characters.json --pdf /path/to/si.pdf
+  --spec /path/to/reviewed-layout.json --out /path/to/new-inventory`.
+- `coordinate_benchmarks.py` audits a publisher-checksum-bound BH9 coordinate
+  archive and classifies existing endpoint pairs. It supports heteroatom and
+  alkyne DA centers, preserves alternative Kekule assignments, and requires
+  exact observed-reactant agreement without generating product records.
+  Native DB stoichiometry, coordinates and all three reference energies are
+  checked together. Shared transition structures for alternative non-DA channels
+  stay mechanism-pending, and source class labels alone do not establish DA.
+  Run with `--archive /path/to/source.zip --metadata /path/to/publisher.json
+  --review /path/to/reviewed-source.json --out /path/to/new-inventory`.
+- `amadar_inventory.py` joins native TS numbering to independently published
+  ene/diene/product SMILES, compares the two related paper snapshots, and checks
+  coordinate composition and endpoint graphs. A checksum-bound external review
+  supplies case-specific mechanism evidence; TS presence or a synchronicity
+  threshold alone cannot promote a case. Source coordinates, reported mode,
+  unmatched input rows, ambiguous geometry mappings and conflicting paper counts
+  remain explicit. No product is generated or optimized. Original trajectories
+  are not independently re-audited. Run with `--source /path/to/source-directory
+  --review /path/to/reviewed-source.json --out /path/to/new-inventory`.
+
+Use Python 3.11 or later and RDKit from the existing analysis environment.
+The PDF-only preprocessing command can use an isolated tool environment:
+
+```bash
+uv run --no-project --with pymupdf python -m analysis.literature.pdf_evidence \
+  --pdf /path/to/ravasco-si.pdf --out /path/to/ravasco-tables-positioned.json
+python -m analysis.literature.da_space --source /path/to/sources --out /path/to/new-space
+python -m analysis.literature.ravasco_inventory \
+  --source /path/to/sources --out /path/to/new-ravasco-audit
+python -m analysis.literature.report --data /path/to/data-root --out /path/to/new-report
+```
+
+The report data root contains `sources/`, `study-annotations.json`, `space/` and
+`ravasco-audit/`. Store source assets under `artifacts/` and reports under
+`reports/`, following repository record scope. Never add unreviewed search hits,
+predicted-only candidates or Cartesian-completed pairs to an observed-data count.
+
+Validate changes with `tests/analysis/test_da_literature.py`, the extraction
+exception ledger, source hashes, row accounting and visual checks of relevant PDF
+tables. Test unsupported reaction classes as well as ring paths whose reactive
+four-atom path is not the shortest graph path.
+
+### Current site-based screening diagnostics
+
+The current request binds a site-based diene ring policy. Motif analysis reports
+`constrained_endocyclic_exocyclic_diene_site_present` separately from
+`accepted_diene_site_present`; the presence of a blocked site does not imply
+molecule rejection. Historical diagnostics skip R08 only and preserve the
+connectivity reference and provenance. A rule replay is not measured NAS stock
+overlap. See the [screening rulebook](../../docs/substrate-screening.md) for the
+exact site predicate and broad aromatic candidate semantics.
+
+`diene_site_atlas.py` draws a retrospective review atlas from the CSV of
+remaining local-gate failures. It verifies each original source stereo variant
+against the current runtime predicate without assigning stereo, depicts one
+representative per connectivity group, and highlights every blocked path.
+Red marks the diene path; orange marks its ring central single bond. Outputs
+include paged PNG/SVG sheets, individual SVGs, a searchable HTML gallery and a
+source-bound index with atom paths and stable review IDs. Rendering does not
+change screening policy or record user review decisions.
+
+```bash
+PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricycle-reactionopt/src \
+uv run --project analysis --locked python -m analysis.literature.diene_site_atlas \
+  --source /path/to/remaining-constrained-dienes.csv --out /path/to/new-atlas
+```

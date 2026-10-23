@@ -7,6 +7,7 @@ dependencies = ["tricycle-core"]
 
 [project.optional-dependencies]
 replay = ["tricycle-sar", "tricycle-bohr", "tricycle-bohrsubmit", "tricycle-reactionopt"]
+regression = ["tricycle-sar[literature,bee]", "numpy>=2,<3"]
 
 [tool.uv.sources]
 tricycle-core = { workspace = true }

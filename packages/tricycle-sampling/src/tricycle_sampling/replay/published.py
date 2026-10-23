@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import shutil
 from collections import defaultdict
 from pathlib import Path
 
@@ -62,6 +63,147 @@ def asset_file(reference: dict, name: str) -> Path:
 def checksum_inventory(root: Path) -> None:
     files = sorted(p for p in rio.rglob(root, '*') if rio.is_file(p) and p.name != 'SHA256SUMS')
     rio.write_text(root / 'SHA256SUMS', ''.join(f'{file_sha256(p)}  {p.relative_to(root).as_posix()}\n' for p in files))
+
+
+def cpu_cost_pools(root: Path, original: dict) -> dict:
+    """Validate a CPU ledger and join every original pair without changing its features."""
+    ledger = root / 'pair-cpu-times.csv'
+    receipt = read(root / 'validation.json')
+    if (receipt.get('status') != 'passed'
+            or receipt.get('cpu_aggregation_policy') != 'sum-known-cpu-times-v1'
+            or receipt['cpu_only_ledger']['sha256'] != file_sha256(ledger)):
+        raise ValueError('CPU ledger verification binding differs')
+    grouped: dict[str, dict] = defaultdict(dict)
+    projects: dict[str, set] = defaultdict(set)
+    for row in rows(ledger):
+        space, pair = row['pool'], row['pair_id']
+        if pair in grouped[space]:
+            raise ValueError('Duplicate CPU ledger pair')
+        seconds, known, hours = (float(row[name]) for name in (
+            'requested_total_cpu_time_seconds', 'requested_known_cpu_time_seconds', 'requested_total_core_hours'))
+        missing, count = int(row['requested_missing_cpu_time_count']), int(row['requested_file_count'])
+        if (any(not math.isfinite(x) or x < 0 for x in (seconds, known, hours))
+                or seconds != known or not math.isclose(hours, seconds / 3600, rel_tol=0, abs_tol=1e-9)
+                or not 0 <= missing <= count or count <= 0
+                or row['requested_cost_status'] != ('missing-cpu-time' if missing else 'complete-recorded-cpu-time')):
+            raise ValueError('Invalid CPU ledger sum or coverage')
+        grouped[space][pair] = row
+        projects[space].add(row['project_id'])
+    if any(len(ids) != 1 for ids in projects.values()):
+        raise ValueError('CPU ledger mixes project identities')
+    output: dict[str, list[dict]] = {}
+    for space, pool in original.items():
+        if set(grouped[space]) != {r['pair_id'] for r in pool}:
+            raise ValueError(f'CPU ledger pair coverage differs: {space}')
+        output[space] = []
+        for row in pool:
+            cost = grouped[space][row['pair_id']]
+            output[space].append({**row,
+                'resource_cost_raw': cost['requested_total_core_hours'],
+                'materialized_sampling_cost_core_hours': cost['requested_total_core_hours'],
+                'cost_was_missing': str(int(cost['requested_missing_cpu_time_count']) > 0).lower(),
+                'cost_source_column': 'requested_total_core_hours', 'cost_unit': 'core_hours',
+                'requested_file_count': cost['requested_file_count'],
+                'requested_missing_cpu_time_count': cost['requested_missing_cpu_time_count'],
+                'cost_aggregation_policy': 'sum-known-cpu-times-v1'})
+    return output
+
+
+_ORIGINAL_ACCOUNTING_FILES = {
+    'manifest.json': 'original-manifest.json',
+    'data/checkpoints.csv': 'original-checkpoints.csv',
+    'README.md': 'original-README.md',
+}
+
+
+def reaccount(source: Path, cpu_costs: Path, output: Path) -> dict:
+    """Reprice recorded acquisitions; preserve decisions, priors, labels and predictions."""
+    if output.exists() or output.resolve().is_relative_to(source.resolve()):
+        raise ValueError('Cost revision requires a new output outside its source')
+    verify(source)
+    manifest = read(source / 'manifest.json')
+    if 'cost_revision' in manifest:
+        raise ValueError('Reaccount the original observations, not an already revised package')
+    original = {p.stem: rows(p) for p in (source / 'data/pools').glob('*.csv')}
+    revised = cpu_cost_pools(cpu_costs, original)
+    shutil.copytree(source, output)
+    accounting = output / 'accounting'
+    accounting.mkdir()
+    for old, new in _ORIGINAL_ACCOUNTING_FILES.items():
+        if (source / old).exists():
+            shutil.copyfile(source / old, accounting / new)
+    shutil.copyfile(source / 'SHA256SUMS', accounting / 'source-inventory.sha256')
+    (accounting / 'cpu').mkdir()
+    for name in ('pair-cpu-times.csv', 'validation.json'):
+        shutil.copyfile(cpu_costs / name, accounting / 'cpu' / name)
+    for space, pool in revised.items():
+        table(output / f'data/accounting-pools/{space}.csv', pool)
+    lookup = {space: {r['pair_id']: float(r['materialized_sampling_cost_core_hours']) for r in pool}
+              for space, pool in revised.items()}
+    points = rows(source / 'data/checkpoints.csv')
+    selections = [json.loads(line) for line in (source / 'data/selections.jsonl').read_text().splitlines()]
+    history: dict[tuple, set] = defaultdict(set)
+    changes = []
+    for point, selection in zip(points, selections, strict=True):
+        key = point['cohort'], point['space'], point['variant'], point['seed']
+        history[key].update(selection['new_ids'])
+        cost = math.fsum(lookup[point['space']][pair] for pair in history[key])
+        changes.append({**{k: point[k] for k in ('cohort', 'space', 'variant', 'seed', 'round_index')},
+                        'original_core_hours': point['cost'], 'revised_core_hours': cost})
+        point['cost'] = repr(cost)
+    table(output / 'data/checkpoints.csv', points)
+    table(accounting / 'cost-changes.csv', changes)
+    manifest['cost_revision'] = {
+        'schema': 'tricycle.replay.cost-revision/v1', 'policy': 'sum-known-cpu-times-v1',
+        'source_package': str(source.resolve()),
+        'source_inventory_sha256': file_sha256(source / 'SHA256SUMS'),
+        'cpu_ledger_sha256': file_sha256(cpu_costs / 'pair-cpu-times.csv'),
+        'scope': 'Retrospective accounting only; original decisions and revealed-cost feedback are unchanged.'}
+    manifest['cost'] = ('Sum known CPU seconds from all note-attributed calculation files, including failures '
+                        'and retries, once per acquired pair, divided by 3600. Includes initialization; '
+                        'missing contributions are skipped and counted; excludes SAR and agent overhead.')
+    write_json(output / 'manifest.json', manifest)
+    (output / 'README.md').write_text(
+        '# Sampling observations with corrected CPU accounting\n\n'
+        'Original pools, protocols, selections, labels, priors, decisions and predictions are preserved. '
+        '`data/accounting-pools/` contains revised realized costs; original `data/pools/` remains frozen. '
+        'Only checkpoint costs change. See `accounting/cost-changes.csv` for each old/new value. '
+        'This is retrospective accounting, not a rerun or a claim that updated cost feedback would '
+        'leave future intelligent decisions unchanged.\n\n' + manifest['cost'] + '\n')
+    checksum_inventory(output)
+    return verify(output)
+
+
+def verify_cost_revision(root: Path, manifest: dict, original: dict, points: list[dict]) -> dict:
+    """Check original byte identity and recompute accounting pools from the bound ledger."""
+    revision = manifest['cost_revision']
+    accounting = root / 'accounting'
+    inventory = accounting / 'source-inventory.sha256'
+    if (revision['schema'] != 'tricycle.replay.cost-revision/v1'
+            or revision['policy'] != 'sum-known-cpu-times-v1'
+            or file_sha256(inventory) != revision['source_inventory_sha256']
+            or file_sha256(accounting / 'cpu/pair-cpu-times.csv') != revision['cpu_ledger_sha256']):
+        raise ValueError('Cost revision provenance differs')
+    for line in inventory.read_text().splitlines():
+        digest, name = line.split('  ', 1)
+        path = accounting / _ORIGINAL_ACCOUNTING_FILES[name] if name in _ORIGINAL_ACCOUNTING_FILES else root / name
+        if not path.resolve().is_relative_to(root.resolve()) or file_sha256(path) != digest:
+            raise ValueError(f'Original scientific evidence changed: {name}')
+    old = rows(accounting / 'original-checkpoints.csv')
+    original_manifest = read(accounting / 'original-manifest.json')
+    if ({k: v for k, v in manifest.items() if k not in {'cost', 'cost_revision'}}
+            != {k: v for k, v in original_manifest.items() if k != 'cost'}):
+        raise ValueError('Non-cost publication metadata changed')
+    if len(old) != len(points) or any(
+        {k: v for k, v in a.items() if k != 'cost'} != {k: v for k, v in b.items() if k != 'cost'}
+        for a, b in zip(old, points, strict=True)
+    ):
+        raise ValueError('Non-cost checkpoint observations changed')
+    expected = cpu_cost_pools(accounting / 'cpu', original)
+    for space, pool in expected.items():
+        if rows(root / f'data/accounting-pools/{space}.csv') != pool:
+            raise ValueError('Revised accounting pool differs from CPU ledger')
+    return expected
 
 
 def export(plan: Path, output: Path) -> dict:
@@ -265,8 +407,11 @@ def verify(root: Path) -> dict:
     truth = np.array([float(r['G_T_activate']) for r in gt])
     if not np.array_equal(targets, truth.astype(np.float32).astype(np.float64)) and not np.array_equal(targets, truth):
         raise ValueError('Reported targets differ from GT or its float32 representation')
-    pools = {p.stem: {r['pair_id']: float(r['materialized_sampling_cost_core_hours']) for r in rows(p)}
-             for p in rio.glob(root / 'data/pools', '*.csv')}
+    original_pools = {p.stem: rows(p) for p in rio.glob(root / 'data/pools', '*.csv')}
+    accounting_pools = (verify_cost_revision(root, manifest, original_pools, points)
+                        if 'cost_revision' in manifest else original_pools)
+    pools = {space: {r['pair_id']: float(r['materialized_sampling_cost_core_hours']) for r in values}
+             for space, values in accounting_pools.items()}
     history: dict[tuple, set[str]] = defaultdict(set)
     counts: dict[tuple, int] = defaultdict(int)
     first = {}
@@ -316,19 +461,28 @@ def verify(root: Path) -> dict:
                 raise ValueError('Prior binding differs')
     return {'status': 'verified', 'checkpoints': len(points), 'trajectories': len(coverage),
             'prediction_values': int(predictions.size), 'gt_paths': len(gt),
+            'retrospective_cost_revision': 'cost_revision' in manifest,
             'maximum_mae_change_using_unrounded_gt': max_frozen_delta,
             'scope': 'Scientific observations and costs; no checkpoint loading or model execution'}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('export', 'verify'))
+    parser.add_argument('action', choices=('export', 'verify', 'reaccount'))
     parser.add_argument('--result-dir', type=Path, required=True)
     parser.add_argument('--plan', type=Path)
+    parser.add_argument('--source-dir', type=Path)
+    parser.add_argument('--cpu-costs', type=Path)
     args = parser.parse_args()
     if args.action == 'export' and args.plan is None:
         parser.error('export requires --plan')
-    print(json.dumps(export(args.plan, args.result_dir) if args.action == 'export' else verify(args.result_dir), indent=2))
+    if args.action == 'reaccount':
+        if args.source_dir is None or args.cpu_costs is None:
+            parser.error('reaccount requires --source-dir and --cpu-costs')
+        result = reaccount(args.source_dir, args.cpu_costs, args.result_dir)
+    else:
+        result = export(args.plan, args.result_dir) if args.action == 'export' else verify(args.result_dir)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == '__main__':

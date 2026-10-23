@@ -1,8 +1,34 @@
 # tricycle-sar
 
-`tricycle-sar` provides shared SAR model protocols and job infrastructure: model backends, validated environments and training/evaluation protocols, input preparation, executor planning, five-fold benchmarks, and result archiving. It currently includes 11 backends. RxnResid is one of them and also serves sampling experiments through this package.
+`tricycle-sar` provides shared SAR model protocols and job infrastructure: model backends, validated environments and training/evaluation protocols, input preparation, executor planning, five-fold benchmarks, and result archiving. It includes eleven fold-benchmark backends and four opt-in regression-round backends. RxnResid also serves sampling experiments through this package.
 
 Model profiles preserve scientific methods and environment differences while sharing protocol validation, environment initialization, job assembly, and result handling. [`tricycle-sampling`](../tricycle-sampling/README.md) owns sampling strategies and their literature baselines.
+
+Opt-in literature regression combinations additionally expose `MinotRegressor`,
+`SouzaRegressor` in `literature_models`, `BeeRegressor` in `bee_regression`,
+and `ChempropRegressor` in `chemprop_regression`,
+with native label-isolated inputs in `literature_data`. The catalog registers
+`bee`, `minot_xgb`, `souza_rf`, and `chemprop_cgr_ensemble`; `list_backends(workflow="regression-round")`
+lists them separately from the default benchmark profile. Sampling injects a
+round kernel into SAR's shared Bohr preparation, environment, execution and
+collection lifecycle, including real RF and Chemprop KB refits inside the worker.
+See [regression combinations](../../docs/regression-baseline-combinations.md)
+for optional dependencies, public BEE checkpoint binding, explicit descriptor
+inputs and scientific adaptations.
+
+Chemprop regression ensembles accept `member_workers` for bounded training
+processes on the assigned GPU. Spawned workers return native CPU checkpoints;
+member seeds, ordered prediction reduction and loader policy are preserved.
+OOF folds and sampling-owned KB updates remain sequential. Requests that omit
+this field retain serial execution. The combination guide describes the real
+equivalence and speed checks required before replacing established jobs.
+
+Regression-round collection publishes `predictions.csv`, `selection.json`,
+`status.csv` and `run.json` directly under `results/`. Checkpoints and detailed
+diagnostics are opt-in; failures automatically preserve diagnostics. Sampling
+preparation exposes `--retain-checkpoint` and `--retain-diagnostics`. The
+selection file owns selected pair/path IDs and acquisition history, while the
+manifest owns provenance and hashes of the files actually published.
 
 ## Capabilities and entry points
 
@@ -301,3 +327,14 @@ methods. Exact-byte validation still governs prepared live execution.
 from original run/data/split/prediction records without loading a historical
 backend. Original identities are retained and metrics independently recomputed.
 See [reproducible results](../../docs/reproducible-results.md) for commands and limits.
+
+Minot execution accepts `model.n_jobs=-1` for native XGBoost all-core fitting;
+use `member_workers=1` for this policy and measure against bounded member
+concurrency. Set the prepared task's positive `cpu_threads` to the allocated
+CPU budget: it controls the worker OpenMP ceiling, while BLAS limits remain
+one. Omitted tasks retain the existing one-thread OpenMP ceiling. Minot
+execution records native thread-pool limits alongside member concurrency. Shared Bohr tasks accept a positive integer
+`training_timeout_seconds` override. It limits the full invoked training
+process, including a caller-owned multi-round trajectory, while omitted values
+retain the existing CPU/GPU limits. Scheduling overrides do not change model
+hyperparameters or dataset partitions.

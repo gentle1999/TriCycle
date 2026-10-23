@@ -31,8 +31,18 @@ from .plugin import SamplingPlugin
 from .protocols import (
     LITERATURE_BASELINE_STRATEGIES,
     LITERATURE_BASELINES,
+    REGRESSION_COMBINATION_STRATEGIES,
+    REGRESSION_COMBINATIONS,
     SamplingBaselineProtocol,
     get_baseline_protocol,
+)
+from .regression import (
+    ChempropRegressionBALD,
+    ChempropRegressionKB,
+    MinotRegressionBALD,
+    NevesRegressionRBMAL,
+    SouzaRegressionKB,
+    gaussian_mixture_information,
 )
 from .strategies import (
     UNCERTAINTY_SCORE_KEYS,
@@ -55,6 +65,14 @@ from .strategies import (
 )
 
 __all__ = [
+    "ChempropRegressionBALD",
+    "ChempropRegressionKB",
+    "REGRESSION_COMBINATION_STRATEGIES",
+    "REGRESSION_COMBINATIONS",
+    "MinotRegressionBALD",
+    "NevesRegressionRBMAL",
+    "SouzaRegressionKB",
+    "gaussian_mixture_information",
     "EXPERIMENT_SAMPLING_SCHEMA",
     "STRUCTURE_FEATURE_NAMES",
     "StructuralKrigingBelieverFactory",

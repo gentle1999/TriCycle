@@ -33,6 +33,7 @@ def archive_timeout(directory: Path, error: DecisionTimeoutError) -> bool:
         archive = root / f'{count:04d}'
         rio.mkdir(archive, parents=True, exist_ok=False)
         for name in ('agent.log', 'agent-exit.json', 'agent-inflight.json', 'agent-process.json',
+                     'agent-launch.json', 'agent-events.jsonl', 'agent-events-summary.json',
                      'response.pending.json', 'response-schema.json', 'decision-input.json', 'recovered-output.json'):
             source = directory / (prefix + name)
             if rio.exists(source):
@@ -155,11 +156,13 @@ def reject(directory: Path, error: str, *, maximum: int = 3) -> bool:
         for name in ('response.json', 'response.pending.json', 'accepted-response.json',
                      'selection-request.toml', 'agent-inflight.json', 'agent-process.json',
                      'agent-exit.json', 'agent.log', 'response-schema.json',
+                     'agent-launch.json', 'agent-events.jsonl', 'agent-events-summary.json',
                      'ACQUISITION.md', 'acquisition-summary.json', 'rationale-brief.json',
                      'decision-input.json', 'decision-brief.json', 'decision-validation.json', 'formula-assessment.json',
                      'proposal-response.json', 'proposal-review.json', 'review-approved.json',
                      'review-response.json', 'review-response.pending.json', 'review-response-schema.json',
                      'review-agent-inflight.json', 'review-agent-process.json', 'review-agent-exit.json',
+                     'review-agent-launch.json', 'review-agent-events.jsonl', 'review-agent-events-summary.json',
                      'review-agent.log', 'review-decision-input.json', 'recovered-output.json', 'review-recovered-output.json'):
             path = directory / name
             if rio.exists(path):

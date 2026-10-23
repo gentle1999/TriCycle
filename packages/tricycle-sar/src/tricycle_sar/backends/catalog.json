@@ -6,7 +6,7 @@
   },
   "integrity": {
     "path": "SHA256SUMS",
-    "sha256": "7f5a07fe182859838cfce5a9db7f9fe7eb8f7ccf858f63bba4d753b9dcc3e65b"
+    "sha256": "345740bc83551b7c30c8971ab3a3d84f6d656c4d4158edb0c2052520017d3467"
   },
   "experiment_defaults": {
     "models": [
@@ -104,7 +104,34 @@
         "common/sar_execution.py": "execution.py",
         "common/sar_model_envs/engine.py": "environments/engine.py",
         "common/sar_runtime/sar_commands.py": "../commands.py",
-        "common/sar_runtime/rxnresid.py": "../rxnresid.py"
+        "common/sar_runtime/rxnresid.py": "../rxnresid.py",
+        "common/sar_runtime/bee_regression.py": "../bee_regression.py",
+        "common/sar_runtime/literature_data.py": "../literature_data.py",
+        "common/sar_runtime/literature_models.py": "../literature_models.py",
+        "common/sar_runtime/literature_outputs.py": "../literature_outputs.py",
+        "common/sar_runtime/assets/literature-regression.json": "../assets/literature-regression.json",
+        "common/tricycle_core/mail.py": "../../../../tricycle-core/src/tricycle_core/mail.py",
+        "common/tricycle_core/metrics.py": "../../../../tricycle-core/src/tricycle_core/metrics.py",
+        "common/tricycle_core/trace.py": "../../../../tricycle-core/src/tricycle_core/trace.py",
+        "common/tricycle_core/run_state.py": "../../../../tricycle-core/src/tricycle_core/run_state.py",
+        "common/tricycle_core/env.py": "../../../../tricycle-core/src/tricycle_core/env.py",
+        "common/tricycle_core/models.py": "../../../../tricycle-core/src/tricycle_core/models.py",
+        "common/tricycle_core/protocols.py": "../../../../tricycle-core/src/tricycle_core/protocols.py",
+        "common/tricycle_core/registry.py": "../../../../tricycle-core/src/tricycle_core/registry.py",
+        "common/tricycle_core/io.py": "../../../../tricycle-core/src/tricycle_core/io.py",
+        "common/tricycle_core/asset_store.py": "../../../../tricycle-core/src/tricycle_core/asset_store.py",
+        "common/tricycle_core/__init__.py": "../../../../tricycle-core/src/tricycle_core/__init__.py",
+        "common/tricycle_core/transfer.py": "../../../../tricycle-core/src/tricycle_core/transfer.py",
+        "common/tricycle_core/record_io.py": "../../../../tricycle-core/src/tricycle_core/record_io.py",
+        "common/tricycle_core/capabilities.py": "../../../../tricycle-core/src/tricycle_core/capabilities.py",
+        "common/tricycle_core/training_protocol.py": "../../../../tricycle-core/src/tricycle_core/training_protocol.py",
+        "common/tricycle_core/record_ledger.py": "../../../../tricycle-core/src/tricycle_core/record_ledger.py",
+        "common/tricycle_core/plugin.py": "../../../../tricycle-core/src/tricycle_core/plugin.py",
+        "common/tricycle_core/errors.py": "../../../../tricycle-core/src/tricycle_core/errors.py",
+        "common/tricycle_core/run_paths.py": "../../../../tricycle-core/src/tricycle_core/run_paths.py",
+        "common/tricycle_core/toml.py": "../../../../tricycle-core/src/tricycle_core/toml.py",
+        "common/tricycle_core/validation.py": "../../../../tricycle-core/src/tricycle_core/validation.py",
+        "common/sar_runtime/chemprop_regression.py": "../chemprop_regression.py"
       }
     },
     "t5chem": {
@@ -228,6 +255,104 @@
         "common/sar_model_envs/verify.py": "../environment/verify.py",
         "common/sar_runtime/sar_commands.py": "../commands.py",
         "common/sar_runtime/rxnresid.py": "../rxnresid.py"
+      }
+    },
+    "literature-trees": {
+      "executor": "bohr",
+      "image": "registry.dp.tech/dptech/dp/native/prod-23278/dl:260828",
+      "machine_type": "c16_m64_cpu",
+      "environment_mode": "system-venv",
+      "torch_reinstallation": false,
+      "files": {
+        "common/sar_stage.py": "stage.py",
+        "common/sar_worker_common.sh": "workers/base/sar_worker_common.sh",
+        "common/sar_runtime/io.py": "../../../../tricycle-core/src/tricycle_core/io.py",
+        "common/sar_runtime/toml.py": "../../../../tricycle-core/src/tricycle_core/toml.py",
+        "common/sar_runtime/errors.py": "../../../../tricycle-core/src/tricycle_core/errors.py",
+        "common/sar_runtime/metrics.py": "../../../../tricycle-core/src/tricycle_core/metrics.py",
+        "common/sar_runtime/training_protocol.py": "../../../../tricycle-core/src/tricycle_core/training_protocol.py",
+        "common/sar_execution.py": "execution.py",
+        "common/sar_model_envs/engine.py": "environments/engine.py",
+        "common/sar_model_envs/recipes.toml": "environments/literature-trees.toml",
+        "common/sar_model_envs/verify.py": "../environment/verify.py",
+        "common/sar_runtime/sar_commands.py": "../commands.py",
+        "common/sar_runtime/rxnresid.py": "../rxnresid.py",
+        "common/sar_runtime/bee_regression.py": "../bee_regression.py",
+        "common/sar_runtime/literature_data.py": "../literature_data.py",
+        "common/sar_runtime/literature_models.py": "../literature_models.py",
+        "common/sar_runtime/literature_outputs.py": "../literature_outputs.py",
+        "common/sar_runtime/assets/literature-regression.json": "../assets/literature-regression.json",
+        "common/tricycle_core/mail.py": "../../../../tricycle-core/src/tricycle_core/mail.py",
+        "common/tricycle_core/metrics.py": "../../../../tricycle-core/src/tricycle_core/metrics.py",
+        "common/tricycle_core/trace.py": "../../../../tricycle-core/src/tricycle_core/trace.py",
+        "common/tricycle_core/run_state.py": "../../../../tricycle-core/src/tricycle_core/run_state.py",
+        "common/tricycle_core/env.py": "../../../../tricycle-core/src/tricycle_core/env.py",
+        "common/tricycle_core/models.py": "../../../../tricycle-core/src/tricycle_core/models.py",
+        "common/tricycle_core/protocols.py": "../../../../tricycle-core/src/tricycle_core/protocols.py",
+        "common/tricycle_core/registry.py": "../../../../tricycle-core/src/tricycle_core/registry.py",
+        "common/tricycle_core/io.py": "../../../../tricycle-core/src/tricycle_core/io.py",
+        "common/tricycle_core/asset_store.py": "../../../../tricycle-core/src/tricycle_core/asset_store.py",
+        "common/tricycle_core/__init__.py": "../../../../tricycle-core/src/tricycle_core/__init__.py",
+        "common/tricycle_core/transfer.py": "../../../../tricycle-core/src/tricycle_core/transfer.py",
+        "common/tricycle_core/record_io.py": "../../../../tricycle-core/src/tricycle_core/record_io.py",
+        "common/tricycle_core/capabilities.py": "../../../../tricycle-core/src/tricycle_core/capabilities.py",
+        "common/tricycle_core/training_protocol.py": "../../../../tricycle-core/src/tricycle_core/training_protocol.py",
+        "common/tricycle_core/record_ledger.py": "../../../../tricycle-core/src/tricycle_core/record_ledger.py",
+        "common/tricycle_core/plugin.py": "../../../../tricycle-core/src/tricycle_core/plugin.py",
+        "common/tricycle_core/errors.py": "../../../../tricycle-core/src/tricycle_core/errors.py",
+        "common/tricycle_core/run_paths.py": "../../../../tricycle-core/src/tricycle_core/run_paths.py",
+        "common/tricycle_core/toml.py": "../../../../tricycle-core/src/tricycle_core/toml.py",
+        "common/tricycle_core/validation.py": "../../../../tricycle-core/src/tricycle_core/validation.py",
+        "common/sar_runtime/chemprop_regression.py": "../chemprop_regression.py"
+      }
+    },
+    "bee": {
+      "executor": "bohr",
+      "image": "registry.dp.tech/dptech/dp/native/prod-23278/dl:260828",
+      "machine_type": "c6_m60_1 * NVIDIA 4090",
+      "environment_mode": "base-venv",
+      "torch_reinstallation": false,
+      "files": {
+        "common/sar_stage.py": "stage.py",
+        "common/sar_worker_common.sh": "workers/base/sar_worker_common.sh",
+        "common/sar_runtime/io.py": "../../../../tricycle-core/src/tricycle_core/io.py",
+        "common/sar_runtime/toml.py": "../../../../tricycle-core/src/tricycle_core/toml.py",
+        "common/sar_runtime/errors.py": "../../../../tricycle-core/src/tricycle_core/errors.py",
+        "common/sar_runtime/metrics.py": "../../../../tricycle-core/src/tricycle_core/metrics.py",
+        "common/sar_runtime/training_protocol.py": "../../../../tricycle-core/src/tricycle_core/training_protocol.py",
+        "common/sar_execution.py": "execution.py",
+        "common/sar_model_envs/engine.py": "environments/engine.py",
+        "common/sar_model_envs/recipes.toml": "environments/bee.toml",
+        "common/sar_model_envs/verify.py": "../environment/verify.py",
+        "common/sar_runtime/sar_commands.py": "../commands.py",
+        "common/sar_runtime/rxnresid.py": "../rxnresid.py",
+        "common/sar_runtime/bee_regression.py": "../bee_regression.py",
+        "common/sar_runtime/literature_data.py": "../literature_data.py",
+        "common/sar_runtime/literature_models.py": "../literature_models.py",
+        "common/sar_runtime/literature_outputs.py": "../literature_outputs.py",
+        "common/sar_runtime/assets/literature-regression.json": "../assets/literature-regression.json",
+        "common/tricycle_core/mail.py": "../../../../tricycle-core/src/tricycle_core/mail.py",
+        "common/tricycle_core/metrics.py": "../../../../tricycle-core/src/tricycle_core/metrics.py",
+        "common/tricycle_core/trace.py": "../../../../tricycle-core/src/tricycle_core/trace.py",
+        "common/tricycle_core/run_state.py": "../../../../tricycle-core/src/tricycle_core/run_state.py",
+        "common/tricycle_core/env.py": "../../../../tricycle-core/src/tricycle_core/env.py",
+        "common/tricycle_core/models.py": "../../../../tricycle-core/src/tricycle_core/models.py",
+        "common/tricycle_core/protocols.py": "../../../../tricycle-core/src/tricycle_core/protocols.py",
+        "common/tricycle_core/registry.py": "../../../../tricycle-core/src/tricycle_core/registry.py",
+        "common/tricycle_core/io.py": "../../../../tricycle-core/src/tricycle_core/io.py",
+        "common/tricycle_core/asset_store.py": "../../../../tricycle-core/src/tricycle_core/asset_store.py",
+        "common/tricycle_core/__init__.py": "../../../../tricycle-core/src/tricycle_core/__init__.py",
+        "common/tricycle_core/transfer.py": "../../../../tricycle-core/src/tricycle_core/transfer.py",
+        "common/tricycle_core/record_io.py": "../../../../tricycle-core/src/tricycle_core/record_io.py",
+        "common/tricycle_core/capabilities.py": "../../../../tricycle-core/src/tricycle_core/capabilities.py",
+        "common/tricycle_core/training_protocol.py": "../../../../tricycle-core/src/tricycle_core/training_protocol.py",
+        "common/tricycle_core/record_ledger.py": "../../../../tricycle-core/src/tricycle_core/record_ledger.py",
+        "common/tricycle_core/plugin.py": "../../../../tricycle-core/src/tricycle_core/plugin.py",
+        "common/tricycle_core/errors.py": "../../../../tricycle-core/src/tricycle_core/errors.py",
+        "common/tricycle_core/run_paths.py": "../../../../tricycle-core/src/tricycle_core/run_paths.py",
+        "common/tricycle_core/toml.py": "../../../../tricycle-core/src/tricycle_core/toml.py",
+        "common/tricycle_core/validation.py": "../../../../tricycle-core/src/tricycle_core/validation.py",
+        "common/sar_runtime/chemprop_regression.py": "../chemprop_regression.py"
       }
     }
   },
@@ -387,6 +512,16 @@
         "scripts/sar_stage.py": "stage.py",
         "scripts/sar_additional_probe.py": "../diagnostics/model_probe.py"
       }
+    },
+    "literature": {
+      "bundle_name": "literature_bundle",
+      "worker": "workers/unified.sh",
+      "files": {
+        "accelerator-runtime.toml": "runtime/accelerator-runtime.toml",
+        "scripts/sar_accelerator.py": "../accelerator.py",
+        "scripts/sar_accelerator_exec.py": "accelerator_exec.py",
+        "scripts/sar_stage.py": "stage.py"
+      }
     }
   },
   "models": {
@@ -433,6 +568,22 @@
     "rxngraphormer": {
       "environment": "rxngraphormer",
       "run": "rxngraphormer"
+    },
+    "bee": {
+      "environment": "bee",
+      "run": "literature"
+    },
+    "minot_xgb": {
+      "environment": "literature-trees",
+      "run": "literature"
+    },
+    "souza_rf": {
+      "environment": "literature-trees",
+      "run": "literature"
+    },
+    "chemprop_cgr_ensemble": {
+      "environment": "chemprop",
+      "run": "literature"
     }
   },
   "shared_source_roots": {

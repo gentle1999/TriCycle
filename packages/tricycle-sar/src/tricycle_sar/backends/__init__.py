@@ -35,6 +35,8 @@ class ModelBackend:
         retain_checkpoint: bool = False,
     ) -> dict:
         """Prepare the validated environment and train/predict script; no execution."""
+        if self.method["bundle_name"] == "literature_bundle":
+            raise ValueError("Literature models require an injected regression-round request")
         from tricycle_sar.training_inputs import prepare_inputs
 
         return prepare_inputs(
@@ -107,9 +109,17 @@ def get_backend(model: str) -> ModelBackend:
     )
 
 
-def list_backends() -> tuple[str, ...]:
+def list_backends(*, workflow: str = "benchmark") -> tuple[str, ...]:
+    """List models supported by a workflow; round models are not fold benchmarks."""
+    if workflow not in {"benchmark", "regression-round", "all"}:
+        raise ValueError(f"Unknown SAR workflow: {workflow}")
     _, registry = resolve_training_registry(CATALOG)
-    return tuple(registry["models"])
+    return tuple(
+        name for name, selection in registry["models"].items()
+        if workflow == "all" or (
+            registry["methods"][selection["default_method"]]["bundle_name"] == "literature_bundle"
+        ) == (workflow == "regression-round")
+    )
 
 
 def _bind_cumulative_training_mode(options: dict[str, Any], *, cwd: Path = Path(".")) -> None:

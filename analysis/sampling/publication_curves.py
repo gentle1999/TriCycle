@@ -64,6 +64,7 @@ def draw_panel(ax: Any, space: str, summaries: list[dict], reference: dict) -> N
     import numpy as np
     from matplotlib.ticker import (  # pyright: ignore[reportMissingImports, reportMissingModuleSource]
         FixedLocator,
+        MaxNLocator,
         NullLocator,
         ScalarFormatter,
     )
@@ -98,9 +99,7 @@ def draw_panel(ax: Any, space: str, summaries: list[dict], reference: dict) -> N
     ax.yaxis.set_major_locator(FixedLocator([.5, 1, 2, 4, 8]))
     ax.yaxis.set_major_formatter(ScalarFormatter())
     ax.yaxis.set_minor_locator(NullLocator())
-    ticks = {'dpa-fined-rits-da': [0, 100, 200, 300, 400],
-             'rits-zero-shot-da': [0, 50, 100, 150, 200, 250], 'autode': [0, 4, 8, 12, 16]}
-    ax.set_xticks(ticks[space])
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=5, min_n_ticks=3))
     ax.set_xlabel('Cumulative sampling cost (1,000 core-hours)', labelpad=5)
     ax.tick_params(direction='out', width=.65, length=3, pad=3)
     ax.spines[['top', 'right']].set_visible(False)
@@ -108,7 +107,7 @@ def draw_panel(ax: Any, space: str, summaries: list[dict], reference: dict) -> N
 
 
 def render(summaries: list[dict], floors: list[dict], cost_summaries: list[dict],
-           comparison: dict, output: Path) -> None:
+           comparison: dict, output: Path, *, comparison_label: str = '') -> None:
     import matplotlib  # pyright: ignore[reportMissingImports, reportMissingModuleSource]
 
     matplotlib.use('Agg')
@@ -120,7 +119,7 @@ def render(summaries: list[dict], floors: list[dict], cost_summaries: list[dict]
                     and r['variant'] == comparison['best_complete_baseline'])
     callout = (f"{comparison['cost_saving_percent']:.1f}% lower cost at MAE ≤ 2\n"
                f"Intelligent: {intelligent['mean_cost']/1000:.1f} ± {intelligent['sd_cost']/1000:.1f}k\n"
-               f"Predictive: {baseline['mean_cost']/1000:.1f} ± {baseline['sd_cost']/1000:.1f}k core-h\n"
+               f"{LABELS[comparison['best_complete_baseline']]}: {baseline['mean_cost']/1000:.1f} ± {baseline['sd_cost']/1000:.1f}k core-h\n"
                'First-passage mean ± SD; n = 5')
     style = {'font.family': 'sans-serif', 'font.sans-serif': ['Arial', 'Helvetica', 'DejaVu Sans'],
              'font.size': 7.5, 'axes.labelsize': 7.5, 'xtick.labelsize': 7, 'ytick.labelsize': 7,
@@ -137,7 +136,9 @@ def render(summaries: list[dict], floors: list[dict], cost_summaries: list[dict]
         axes[0].text(.985, .985, callout, transform=axes[0].transAxes, ha='right', va='top',
                      fontsize=6.8, linespacing=1.35,
                      bbox={'facecolor': 'white', 'edgecolor': 'none', 'alpha': .92, 'pad': 2})
-        fig.text(.065, .956, 'Sampling efficiency across transition-state proxy spaces', fontsize=11)
+        title = ('Sampling efficiency · ' + comparison_label if comparison_label
+                 else 'Sampling efficiency across transition-state proxy spaces')
+        fig.text(.065, .956, title, fontsize=11)
         fig.text(.065, .073, 'Curves: mean ± SD; solid n = 5, dotted n < 5. '
                  'Dashed: full-pool LHS reference (n = 5).', fontsize=7)
         axes[2].legend(handles=legend_entries(), loc='upper left', bbox_to_anchor=(.035, .49),
@@ -159,7 +160,8 @@ def render(summaries: list[dict], floors: list[dict], cost_summaries: list[dict]
                         fontsize=6.5, linespacing=1.25,
                         bbox={'facecolor': 'white', 'edgecolor': 'none', 'alpha': .92, 'pad': 2})
             fig.text(.085, .075, 'Mean ± SD; solid n = 5, dotted n < 5. Dashed: full-pool LHS reference (n = 5).', fontsize=6.6)
-            fig.text(.085, .025, 'Literature methods adapted to this pool. Cost excludes SAR training and agent overhead.',
+            footer = ((comparison_label + '. ') if comparison_label else '') + 'Cost excludes SAR training and agent overhead.'
+            fig.text(.085, .025, footer,
                      fontsize=6.2, color='#55596A')
             export(fig, output/space)
             plt.close(fig)
@@ -171,16 +173,19 @@ def export(fig: Any, stem: Path) -> None:
         fig.savefig(stem.with_suffix('.'+extension), dpi=600, facecolor='white', **options)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--snapshot', type=Path, required=True)
-    parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--pool-pairs', type=int, required=True)
-    args = parser.parse_args()
-    output = args.out_dir.resolve()
+def cohort_comparison(records: list[dict], cohort: str) -> list[dict]:
+    """Use shared historical baselines and the explicitly selected intelligent cohort."""
+    if cohort not in {'english', 'chinese'}:
+        raise ValueError('Unknown intelligent cohort')
+    return [r for r in records if (r['cohort'] == 'chinese' and r['variant'] != 'intelligent')
+            or (r['cohort'] == cohort and r['variant'] == 'intelligent')]
+
+
+def build(snapshot_path: Path, output: Path, pool_pairs: int) -> dict:
+    output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    snapshot = read(args.snapshot)
-    floors = full_pool_reference(snapshot['points'], 'latin-hypercube', args.pool_pairs)
+    snapshot = read(snapshot_path)
+    floors = full_pool_reference(snapshot['points'], 'latin-hypercube', pool_pairs)
     # Pool totals differ by floating-point addition order only; normalize sub-micro-core-hour noise.
     plot_points = [{**p, 'cost': round(p['cost'], 6)} for p in snapshot['points']]
     summaries, _ = summarize(plot_points)
@@ -197,19 +202,20 @@ def main() -> None:
         f"{p['strategy']}: {p['authors']} ({p['year']}). {p['title']}. {p['journal']}.\n"
         f"{p['url']}\nAdaptation: {p['adaptation']}" for p in protocols)
         + '\n\nIntelligent sampling: this work; no external method citation.\n')
-    render(summaries, floors, costs, dpa_comparison, output)
+    render(summaries, floors, costs, dpa_comparison, output,
+           comparison_label=snapshot.get('comparison_label', ''))
     caption = (
-        'Sampling efficiency across three transition-state proxy spaces. Each checkpoint is evaluated '
+        f"Sampling efficiency across three transition-state proxy spaces. {snapshot.get('comparison_label', '')}. Each checkpoint is evaluated "
         'on the same 3,252 GT reaction paths. Arithmetic means and sample SD (ddof=1) are calculated '
         'on the original MAE scale and displayed on a logarithmic axis. At each observed cumulative '
         'cost, use the most recent checkpoint within each seed’s observed cost domain; no '
         'extrapolation or interpolation. Solid lines use all five seeds; dotted segments have fewer '
         'than five (the accompanying curve-data.csv gives exact counts). Bands require at least two seeds. '
-        'Costs include initial sampling and count proxy TS CPU core-hours, excluding SAR training and '
-        'agent overhead. Costs are rounded to 1e-6 core-hours only for curve alignment to remove '
+        f"Accounting: {snapshot['accounting']} "
+        'Costs are rounded to 1e-6 core-hours only for curve alignment to remove '
         'floating-point summation noise; first-passage statistics use unrounded costs. '
         'Dashed lines are empirical error floors: mean endpoint GT MAE from five '
-        f'Latin hypercube trajectories that acquired all {args.pool_pairs} pairs. '
+        f'Latin hypercube trajectories that acquired all {pool_pairs} pairs. '
         'The faint gray range is their sample SD. These references are not mathematical lower bounds '
         'or isolated proxy–GT computational errors; model error and coverage differences remain. '
         'Other strategies may lie below this reference. Literature labels cite the studies used '
@@ -222,13 +228,22 @@ def main() -> None:
         'protocol; it does not alone establish transition-state geometric or frequency validity.\n'
     )
     (output/'figure-caption.txt').write_text(caption)
-    audit = {'snapshot_at': snapshot['snapshot_at'], 'snapshot_sha256': sha(args.snapshot),
+    audit = {'snapshot_at': snapshot['snapshot_at'], 'snapshot_sha256': sha(snapshot_path),
              'script_sha256': sha(Path(__file__)), 'floors': floors, 'dpa_mae2': dpa_comparison,
              'canvas_inches': {'combined': [12, 4.5], 'individual': [8, 3]},
              'checkpoints': len(snapshot['points']), 'states': snapshot['statuses'],
              'curve_cost_rounding_core_hours': 1e-6, 'caption': caption}
     (output/'audit.json').write_text(json.dumps(audit, indent=2)+'\n')
-    print(json.dumps({'output': str(output), 'floors': floors, 'dpa_mae2': dpa_comparison}, indent=2))
+    return {'output': str(output), 'floors': floors, 'dpa_mae2': dpa_comparison}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--snapshot', type=Path, required=True)
+    parser.add_argument('--out-dir', type=Path, required=True)
+    parser.add_argument('--pool-pairs', type=int, required=True)
+    args = parser.parse_args()
+    print(json.dumps(build(args.snapshot, args.out_dir, args.pool_pairs), indent=2))
 
 
 if __name__ == '__main__':

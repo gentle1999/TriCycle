@@ -19,7 +19,7 @@ except ImportError:
 def expected_accelerator(task: dict) -> str:
     """Derive initialization requirements from the environment, not a bundle name."""
     model = task.get("environment_model", task.get("model", ""))
-    return "cpu" if model == "classical" or model.startswith("fingerprint_") else "cuda"
+    return "cpu" if model in {"classical", "minot_xgb", "souza_rf"} or model.startswith("fingerprint_") else "cuda"
 
 
 def training_command(task: dict, python: str, result: Path) -> list[str]:
@@ -29,6 +29,18 @@ def training_command(task: dict, python: str, result: Path) -> list[str]:
         raise ValueError("Invalid SAR fold")
     smoke = bool(task.get("smoke", False))
     bundle = task["bundle_name"]
+    if bundle == "literature_bundle":
+        # The calling domain injects its hash-bound round module. SAR owns the
+        # environment and process lifecycle, not the caller's acquisition loop.
+        module = task.get("round_module", "")
+        if not module or any(not part.isidentifier() for part in module.split(".")):
+            raise ValueError("Literature round requires an explicit Python module")
+        request = Path(task["round_request"])
+        output = Path(task["round_output"])
+        if request.is_absolute() or ".." in request.parts or output.is_absolute() or ".." in output.parts:
+            raise ValueError("Round request/output must be bundle-relative")
+        return [python, "-u", "-m", module, "run", "--request", str(request),
+                "--out-dir", str(output)]
     if bundle == "classical_bundle" and model in (
         "fingerprint_rf",
         "fingerprint_extra_trees",
@@ -104,6 +116,11 @@ def initializer_command(task: dict, common: Path, prefix: Path, bundle: Path) ->
         command += ["--source-archive", str(source), "--source-sha256", task["source_sha256"]]
     if (bundle / "assets").is_dir():
         command += ["--assets-directory", str(bundle / "assets")]
+    if task.get("wheelhouse"):
+        wheelhouse = (bundle / task["wheelhouse"]).resolve()
+        if not wheelhouse.is_relative_to(bundle.resolve()) or not wheelhouse.is_dir():
+            raise ValueError("Wheelhouse must be a directory inside the SAR bundle")
+        command += ["--wheelhouse", str(wheelhouse)]
     if model == "rxngraphormer":
         command += [
             "--conda-executable",
@@ -140,16 +157,22 @@ def execute(task_path: Path, common: Path, result: Path, *, initialize_only: boo
         raise ValueError("Unsafe SAR bundle")
     bundle = common / name
     accelerator = expected_accelerator(task)
+    training_timeout = task.get("training_timeout_seconds", 7200 if accelerator == "cpu" else 86400)
+    if type(training_timeout) is not int or training_timeout <= 0:
+        raise ValueError("training_timeout_seconds must be a positive integer")
     environment = {
         **os.environ,
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
         "WANDB_MODE": "offline",
     }
+    cpu_threads = task.get("cpu_threads", 1)
+    if type(cpu_threads) is not int or cpu_threads <= 0:
+        raise ValueError("cpu_threads must be a positive integer")
     if accelerator == "cpu":
         environment.update(
             CUDA_VISIBLE_DEVICES="",
-            OMP_NUM_THREADS="1",
+            OMP_NUM_THREADS=str(cpu_threads),
             OPENBLAS_NUM_THREADS="1",
             MKL_NUM_THREADS="1",
         )
@@ -213,7 +236,7 @@ def execute(task_path: Path, common: Path, result: Path, *, initialize_only: boo
             return
         environment.update(json.loads(runtimes[0].read_text()))
         environment["PYTHONPATH"] = os.pathsep.join(
-            filter(None, (str(common), environment.get("PYTHONPATH")))
+            filter(None, (str(bundle / "runtime"), str(common), environment.get("PYTHONPATH")))
         )
         python = directory / "env/bin/python"
         if not python.is_file():
@@ -222,7 +245,7 @@ def execute(task_path: Path, common: Path, result: Path, *, initialize_only: boo
             selected = {**task, "model": model}
             stage(
                 f"{model}-fold-{task['fold']}",
-                7200 if accelerator == "cpu" else 86400,
+                training_timeout,
                 training_command(selected, str(python), result),
                 progress=name in ("molecular_bundle", "probe_bundle"),
             )

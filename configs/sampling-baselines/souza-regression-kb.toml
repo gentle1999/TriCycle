@@ -1,0 +1,12 @@
+strategy = "souza-regression-kb"
+revealed_csv = "inputs/revealed.csv"
+pool_csv = "inputs/pool-without-labels.csv"
+substrates_csv = "inputs/substrates.csv"
+descriptors_csv = "inputs/substrate-dft.csv"
+# Replace with the actual method/basis, feature definitions and pre-acquisition provenance.
+descriptor_protocol = "REPLACE_WITH_DESCRIPTOR_PROTOCOL"
+budget = 16
+seed = 42
+
+[model]
+n_jobs = 1

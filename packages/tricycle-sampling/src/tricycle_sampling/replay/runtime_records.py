@@ -28,7 +28,7 @@ def source_hashes() -> dict[str, str]:
     hashes = {name: digest((core / name).read_bytes()) for name in
             ("record_ledger.py", "record_io.py", "asset_store.py", "io.py", "toml.py", "transfer.py")}
     hashes.update({"replay/" + name: digest((Path(__file__).parent / name).read_bytes())
-                   for name in ("runtime_records.py", "agent_records.py")})
+                   for name in ("runtime_records.py", "agent_records.py", "agent_observability.py")})
     return hashes
 
 

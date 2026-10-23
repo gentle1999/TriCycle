@@ -4,6 +4,22 @@
 
 `reactionopt.enumerate-da` also generates fully atom-mapped Diels–Alder reaction SMILES candidates from multiple ene/diene substrate pairs and writes `mapped-reactions.csv`. By default, it preserves specified input E/Z constraints and enumerates unspecified, noninvertible product stereocenters. Invertible atoms receive no product stereochemical annotation and are not enumerated as separate stereoisomers. This step only creates candidate lists; it neither creates nor submits calculation jobs automatically. See the [reactionopt-enumerate-da skill](../../.agents/skills/reactionopt-enumerate-da/SKILL.md) and `configs/example-reactionopt-da-enumerate-request.toml`.
 
+`reactionopt.screen-substrates` screens mounted ZINC stock files into ene/diene
+collections using versioned chemical rules, including a bound on terminal alkyl
+substituents without a heavy-atom or symmetry limit. It preserves source records
+and hashes, reports exclusion counts, and performs no 3D sampling or reaction
+enumeration. See the [rulebook](../../docs/substrate-screening.md) and
+[operating skill](../../.agents/skills/reactionopt-screen-substrates/SKILL.md).
+`screening_rules.py` owns the graph predicates; `screening.py` owns the typed
+request and streaming file execution. Default planning never opens NAS inputs.
+The current request permits nitrile functional groups and C≡C ene centers, and
+classifies each C/N diene path independently. A ring central single bond with
+exactly one ring flanking double bond blocks that site; another accepted site
+retains the molecule. Unrelated rings do not veto the molecule, and no
+scaffold-specific whitelist is required. O/S reacting atoms remain outside
+scope. This screening change does not extend the separate double-bond DA
+enumeration template to alkynes; see the rulebook for exact boundaries.
+
 RitS is a reaction-level TS generator consuming mapped reaction connectivity directly. Reactant conformers, product conformers, and RitS TS structures remain independent until final profile assembly. The implementation does not use the original ReactionOpt product-backward, `4+2` stretching, or other legacy TS-guess strategies.
 
 Request parsing accepts current fields only. Profiles use `reaction_smiles`, `sampling`, `rits`, and `output_dir`; enumeration uses `output_dir`. Within `rits`, source/checkpoint assets are `code_artifact` and `checkpoint_artifact`, the container checkpoint path is `checkpoint_path`, and the upload directory is `input_directory`. Unknown fields and legacy spellings are errors.

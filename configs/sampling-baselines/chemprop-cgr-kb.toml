@@ -1,0 +1,21 @@
+# Same native CGR ensemble as continuous BALD; no descriptors or OOF calibration.
+strategy = "chemprop-cgr-kb"
+revealed_csv = "inputs/revealed.csv"
+pool_csv = "inputs/pool-without-labels.csv"
+substrates_csv = "inputs/substrates.csv"
+budget = 16
+seed = 42
+
+[model]
+ensemble_size = 10
+epochs = 100
+warmup_epochs = 2
+batch_size = 64
+num_workers = 4
+member_workers = 2
+message_hidden_dim = 300
+depth = 3
+dropout = 0.0
+ffn_hidden_dim = 300
+ffn_num_layers = 1
+device = "cuda"

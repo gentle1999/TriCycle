@@ -1,0 +1,24 @@
+{
+  "schema": "tricycle.literature-regression-sources/v1",
+  "neves": {
+    "doi": "10.1038/s43588-026-01017-6",
+    "repository": "https://github.com/schwallergroup/bh-hte-ood",
+    "revision": "3a44e398d9fed3f08cf396f1153be2960193f581",
+    "bee_repository": "https://github.com/PauloNeves-Git/BEE",
+    "bee_revision": "25219d098695b8bcc74c57316285e1f8152cebdf",
+    "bee_asset_directory": "reaction_transformers/pretrained_models/transformers/bert_usptoep20",
+    "scope": "Architecture port and public pretrained asset support; not the private industrial model."
+  },
+  "minot": {
+    "doi": "10.1038/s43588-026-01063-0",
+    "repository": "https://github.com/minotm/active-drug-discovery",
+    "revision": "c687cb1c52704a249f929c81bff5ca0ba21020f6",
+    "scope": "Regression adaptation of the prospective optimized XGBoost ensemble; no downstream GNN."
+  },
+  "souza": {
+    "doi": "10.1021/jacs.5c02218",
+    "repository": "https://github.com/doyle-lab-ucla/XEC-novartis",
+    "revision": "f04543cbcdf6e2ca50729ee6024700bfe0c8bf8e",
+    "scope": "500-tree RF, bit-difference fingerprints and actual grouped KB refits."
+  }
+}

@@ -97,3 +97,72 @@ verify exact delivered bytes; a matching scientific hash does not authorize
 silently replacing execution files or rewriting historical hashes. Historical
 source comparisons may reconstruct component identities from archived bytes;
 do not invent missing historical environment metadata.
+
+## Retrospective CPU accounting
+
+Recompute realized costs from a verified reaction-db CPU export without rerunning
+sampling or changing historical decision inputs:
+
+```sh
+uv run --all-packages python -m tricycle_sampling.replay.published reaccount \
+  --source-dir /path/to/original-sampling-package \
+  --cpu-costs /path/to/requested-cpu-costs --result-dir /path/to/new-sampling-package
+uv run --project analysis --locked python -m analysis.sampling.published_report \
+  --result-dir /path/to/new-sampling-package --out-dir /path/to/new-analysis --full-curves
+```
+
+The CPU export must contain `pair-cpu-times.csv` and its `validation.json` hash
+binding. Its policy sums known CPU contributions, including failures and retries;
+missing contributions retain explicit counts rather than suppressing the total.
+Every source pool pair must match exactly once.
+
+The derived package preserves original `data/pools/`, protocols, labels, priors,
+incremental selections, decisions, and prediction bytes. Revised costs live in
+`data/accounting-pools/`; only the cost field changes in `data/checkpoints.csv`.
+`accounting/` retains the original inventory and checkpoint table, CPU ledger,
+and per-checkpoint old/new costs. The normal verifier validates these bindings,
+recomputes costs from selected IDs, and rejects non-cost changes.
+
+`--full-curves` renders shared baselines against each intelligent cohort,
+three-space and individual curves, residual panels, paired language comparisons,
+and first-attainment costs at MAE 5, 4, 3, 2, and 1. Aggregate curves and budget
+comparisons are recomputed at the new costs; per-round selections and errors stay
+unchanged. This does not establish that rerunning an intelligent sampler with
+corrected revealed-cost feedback would produce the same decisions. Historical
+budget values and acquisition priors remain original scientific inputs.
+
+## Mixed SAR regression baseline figure packages
+
+`analysis.sampling.regression_package` assembles a portable package for the four
+regression baselines and the DPA-space intelligent comparison. It delegates
+scientific export and verification to `tricycle_sampling.regression_results` and
+stages the canonical standalone `analysis.sampling.regression_figure` renderer.
+Pass the existing baseline report, verified sampling package, selected figure
+report, and the hash-bound substrate CSV:
+
+```sh
+uv run --project analysis --locked python -m analysis.sampling.regression_package \
+  --baseline-report /path/to/baseline-report \
+  --sampling-package /path/to/published-sampling \
+  --figure-report /path/to/accepted-figure \
+  --substrates-csv /path/to/recorded-substrates.csv \
+  --out-dir /path/to/new-package
+```
+
+Freeze the exported minimal environment with `uv lock --project /path/to/new-package`
+and refresh its SHA256 inventory before delivery. The package includes original
+scientific settings, actual per-round model records, selected intelligent decision
+records, shared inputs, incremental acquisitions and lossless GT predictions.
+Repeated baseline training/CV path IDs are dictionary-encoded by oracle row index;
+the verifier decodes and checks each model-record hash. Weights, installed
+environments and complete worker logs are excluded.
+
+Outside the checkout, run `python verify_results.py --result-dir /path/to/package`
+and `python plot.py --package /path/to/package --out-dir /path/to/new-figures`.
+Verification recomputes errors, costs, acquisition chronology and plot checkpoint
+identity. Plotting recomputes equal-weight seed means and sample SD from the raw
+checkpoints and checks them against the exported curve table. Only NumPy and
+Matplotlib are needed; historical absolute paths remain provenance, not runtime
+inputs. The package reproduces observations and figures, not stochastic agent
+decisions or bitwise model retraining. Record isolated verification and numerical
+and visual comparisons before archiving it.

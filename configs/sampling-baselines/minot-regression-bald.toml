@@ -1,0 +1,18 @@
+# Paths are resolved relative to this request. Supply current, label-isolated inputs.
+strategy = "minot-regression-bald"
+revealed_csv = "inputs/revealed.csv"
+pool_csv = "inputs/pool-without-labels.csv"
+substrates_csv = "inputs/substrates.csv"
+budget = 16
+seed = 42
+
+[model]
+ensemble_size = 10
+trials = 100
+folds = 5
+residual_floor = 0.000001
+n_jobs = 1
+member_workers = 10
+
+[acquisition]
+quadrature_order = 64

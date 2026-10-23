@@ -34,6 +34,27 @@ uv run pytest
 make test
 ```
 
+## Codex development and experiment boundaries
+
+Use project skills for code ownership and repeatable operations. The larger
+acquisition and campaign skills route to mode-specific references; load only
+the selected workflow. Keep scientific decision prompts and model bindings in
+their runtime/configuration owners instead of duplicating them in developer
+roles or global Codex settings.
+
+For Codex decision diagnostics, see the
+[sampling record contract](../packages/tricycle-sampling/README.md#codex-decision-call-diagnostics).
+Configuration fingerprints are evidence of candidate files, not a resolved
+configuration snapshot. Compare them when investigating environment drift;
+never infer that an unchanged prompt alone proves identical agent behavior.
+
+Project-wide hooks and automatically discovered custom agents also affect the
+context of future Codex calls. Introduce them only for a demonstrated development
+need and validate their reach into scientific calls before enabling them. A
+read-only role instruction is not a filesystem permission boundary. Keep model,
+tool, memory, and retry changes separate from diagnostic improvements, and use
+the established experiment authorization and integrity process.
+
 ## Documentation maintenance
 
 Use English for maintained documentation, skills, agent decisions, and newly authored records unless the user explicitly requests another language. Chinese instructions alone do not change the working language. Include this requirement when delegating work. Preserve machine identifiers, API fields, paths, quoted source material, and historical artifacts when translation would change their meaning or integrity.

@@ -23,6 +23,13 @@ from .literature import (
 )
 from .models import Candidate, SamplingRequest, SamplingResult
 from .protocols import protocol_hash
+from .regression import (
+    ChempropRegressionBALD,
+    ChempropRegressionKB,
+    MinotRegressionBALD,
+    NevesRegressionRBMAL,
+    SouzaRegressionKB,
+)
 from .strategies import (
     AleatoricUncertaintySamplingStrategy,
     DensityWeightedUncertaintySamplingStrategy,
@@ -70,6 +77,11 @@ class SamplingPlugin(PluginBase):
             DensityWeightedUncertaintySamplingStrategy(),
             UncertaintyDiversitySamplingStrategy(),
             AgentAuthoredAcquisitionSamplingStrategy(),
+            MinotRegressionBALD(),
+            NevesRegressionRBMAL(),
+            SouzaRegressionKB(),
+            ChempropRegressionBALD(),
+            ChempropRegressionKB(),
         )
         for strategy in defaults:
             self._strategies[strategy.name] = strategy

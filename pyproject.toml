@@ -109,5 +109,10 @@ module = [
     "rxngraphormer", "rxngraphormer.*",
     "torch_geometric", "torch_geometric.*",
     "yaml", "yaml.*",
+    "hyperopt", "hyperopt.*",
+    "xgboost", "xgboost.*",
+    "transformers", "transformers.*",
+    "sklearn", "sklearn.*",
+    "joblib", "joblib.*",
 ]
 ignore_missing_imports = true

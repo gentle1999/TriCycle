@@ -223,6 +223,23 @@ def test_empty_mirror_falls_back_once_but_missing_official_version_stops(
     assert clock.delays == [5]
 
 
+def test_missing_offline_wheel_never_switches_to_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run(argv: list[str], **kwargs: Any) -> str:
+        raise subprocess.CalledProcessError(
+            1, argv,
+            stderr="No matching distribution found for fixed-package==1.0 (from versions: none)",
+        )
+
+    monkeypatch.setattr(engine, "run_logged_command", run)
+    attempts: list[dict[str, Any]] = []
+    with pytest.raises(engine.InitializationFailure):
+        install(tmp_path, attempts, deadline=time.monotonic() + 1800, extra=("--no-index",))
+    assert len(attempts) == 1
+    assert not attempts[0]["retry"]
+
+
 @pytest.mark.parametrize(
     "output",
     [

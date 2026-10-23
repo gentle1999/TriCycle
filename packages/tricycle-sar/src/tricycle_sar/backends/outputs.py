@@ -73,6 +73,15 @@ def export_diagnostics(bundle: Path, result: Path, models: list[str], fold: int)
 
 def collect(bundle: Path, task_path: Path, result: Path, exit_code: int) -> None:
     task = tomllib.loads(task_path.read_text())
+    if task.get("bundle_name") == "literature_bundle":
+        try:
+            from sar_runtime.literature_outputs import collect_round  # type: ignore[import-not-found]  # pyright: ignore[reportMissingImports]  # isort: skip
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"sar_runtime", "sar_runtime.literature_outputs"}:
+                raise
+            from tricycle_sar.literature_outputs import collect_round
+        collect_round(bundle, task, result, exit_code)
+        return
     models = task.get("models", [task.get("model")])
     fold = int(task["fold"])
     result.mkdir(parents=True, exist_ok=True)

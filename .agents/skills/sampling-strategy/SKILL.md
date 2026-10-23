@@ -5,6 +5,13 @@ description: "Select the next batch of reaction candidates with a registered, au
 
 # Sampling Strategies and Protocols
 
+For the paired regression adaptations of Neves, Minot and Souza, and the
+Chemprop CGR/continuous-BALD and CGR/grouped-KB combinations, use
+[regression-baseline](../regression-baseline/SKILL.md). These expose their own
+BEE/XGBoost/RF/Chemprop models through the shared SAR/Bohr round entry point and separate
+`REGRESSION_COMBINATION_STRATEGIES` profile; do not substitute the matched
+RxnResid surrogate or silently append them to a frozen suite.
+
 Use when candidate pool, history, and current predictions are ready for the next selection. This skill defines selection boundaries; see the [matched-experiment guide](../../../docs/mae-intelligent-sampling.md) for multi-round execution/recovery and [candidate-select](../candidate-select/SKILL.md) for one TOML capability.
 
 ## Prepare data and choose comparisons
@@ -60,4 +67,4 @@ Current random canonicalizes order before local sampling; first-n retains input 
 
 Stop and repair missing predictions, invalid parameters, or hash mismatch. Do not fall back to random, inspect future truth, or refresh hashes to pass. Recovery preserves selections, model chains, and receipts. New sampling rules do not authorize SAR protocol/image/Torch/CUDA or historical-definition changes.
 
-Round assets share project `asset_store`; RxnResid staging contains only the selected backend. Record per-round input references/hashes; Bohr adapters assemble complete temporary delivery. Follow [campaign shared assets](../exploration-campaign/SKILL.md#shared-assets-and-compact-inputs). Compact storage does not change training, prior routes, evaluation isolation, or checkpoint inheritance.
+Round assets share project `asset_store`; RxnResid staging contains only the selected backend. Record per-round input references/hashes; Bohr adapters assemble complete temporary delivery. Follow [campaign shared assets](../exploration-campaign/references/replay.md#shared-assets-and-compact-inputs). Compact storage does not change training, prior routes, evaluation isolation, or checkpoint inheritance.

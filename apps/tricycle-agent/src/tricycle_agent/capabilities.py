@@ -58,6 +58,16 @@ def _definition(
 
 CAPABILITY_DEFINITIONS: tuple[CapabilityDefinition, ...] = (
     _definition(
+        "reactionopt.screen-substrates",
+        "Screen Diels–Alder substrates",
+        "Apply versioned graph rules to mounted ZINC files and retain source provenance.",
+        component_id="tricycle.reactionopt",
+        operation="screen-substrates",
+        input_kind="reactionopt.screen-substrates.request",
+        outputs=("ene.csv", "diene.csv", "inputs.csv", "summary.toml"),
+        side_effect=SideEffectLevel.LOCAL_WRITE,
+    ),
+    _definition(
         "reactionopt.generate",
         "Generate ReactionOpt configuration",
         "Generate a versioned ReactionOpt configuration from a TOML reaction request.",

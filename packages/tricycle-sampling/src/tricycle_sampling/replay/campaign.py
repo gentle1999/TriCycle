@@ -989,6 +989,7 @@ def _run_agent_once(task: Path, config: dict[str, Any], *, review_pass: bool = F
     reasoning_effort = str(decision_agent.get("reasoning_effort", "max"))
     argv = [
         *config["agent_command"],
+        *([] if "--json" in config["agent_command"] else ["--json"]),
         "--model",
         model,
         "-c",
@@ -1010,11 +1011,16 @@ def _run_agent_once(task: Path, config: dict[str, Any], *, review_pass: bool = F
         invoke(directory, prefix, argv, prompt,
                timeout=min(600, int(config.get("agent_timeout_seconds", 600))), task_sha256=digest(task))
     else:
+        from .agent_observability import launch_record, summarize_events
+
+        save(directory / f"{prefix}agent-launch.json", launch_record(
+            argv, prompt, rio.read_bytes(directory / f"{prefix}response-schema.json"), digest(task)))
         invocation_started = time.monotonic()
-        with rio.open(directory / f"{prefix}agent.log", "ab") as log:
+        with (rio.open(directory / f"{prefix}agent.log", "ab") as log,
+              rio.open(directory / f"{prefix}agent-events.jsonl", "ab") as events):
             save(marker, {"argv": argv, "task_sha256": digest(task), "started_at": time.time()})
             process = subprocess.Popen(
-                argv, stdin=subprocess.PIPE, stdout=log, stderr=log, start_new_session=True
+                argv, stdin=subprocess.PIPE, stdout=events, stderr=log, start_new_session=True
             )
             save(directory / f"{prefix}agent-process.json", {"pid": process.pid, "argv": argv})
             try:
@@ -1029,13 +1035,18 @@ def _run_agent_once(task: Path, config: dict[str, Any], *, review_pass: bool = F
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
                 save(directory / f"{prefix}agent-exit.json", {"pid": process.pid, "returncode": process.returncode, "error": str(exc)})
+                events.flush()
+                summarize_events(directory, prefix)
                 if isinstance(exc, subprocess.TimeoutExpired):
                     raise DecisionTimeoutError('agent exceeded its time limit', review_pass=review_pass) from exc
                 raise
             save(directory / f"{prefix}agent-exit.json", {"pid": process.pid, "returncode": process.returncode,
                  "elapsed_seconds": time.monotonic() - invocation_started, "finished_at": time.time()})
+            events.flush()
+            summarize_events(directory, prefix)
             if process.returncode:
-                failure_log = rio.read_text(directory / f"{prefix}agent.log", errors="replace").lower()
+                failure_log = (rio.read_text(directory / f"{prefix}agent.log", errors="replace")
+                               + rio.read_text(directory / f"{prefix}agent-events.jsonl", errors="replace")).lower()
                 if any(message in failure_log for message in ("401 unauthorized", "incorrect api key", "token has expired", "refresh token has expired")):
                     raise RuntimeError("decision authentication failed (401); refresh Codex login before resuming; this is not a formula error")
                 if any(message in failure_log for message in ('timed out', 'deadline exceeded', 'upstream_timeout')):

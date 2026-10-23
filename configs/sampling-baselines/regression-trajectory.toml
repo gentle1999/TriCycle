@@ -1,0 +1,7 @@
+# Closed-pool replay; replace all data paths with explicit task inputs.
+round_request = "souza-regression-kb.toml"
+oracle_csv = "/path/to/full-universe-oracle.csv"
+evaluation_csv = "/path/to/fixed-full-universe-evaluation.csv"
+costs_csv = "/path/to/pair-costs.csv"
+cost_provenance = "Replace with the provenance and unit of the supplied pair core-hours"
+evaluation_points = 3

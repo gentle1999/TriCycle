@@ -583,7 +583,7 @@ def test_sar_submission_stages_the_shared_environment_and_verified_api(
 def test_current_catalog_validates_the_shared_runtime() -> None:
     reference = CATALOG
     _, registry = resolve_training_registry(reference)
-    assert len(registry["models"]) == 11
+    assert {"bee", "minot_xgb", "souza_rf"} <= registry["models"].keys()
     method = registry["methods"][registry["models"]["rxnresid"]["default_method"]]
     engine = next(
         entry for entry in method["files"] if entry["path"] == "common/sar_model_envs/engine.py"

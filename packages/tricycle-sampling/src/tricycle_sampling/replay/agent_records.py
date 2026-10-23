@@ -10,9 +10,11 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import BinaryIO
 
 from tricycle_core import record_io as rio
 
+from .agent_observability import launch_record, summarize_events
 from .decision import DecisionOutputError, DecisionTimeoutError
 from .runtime_records import work_directory
 
@@ -37,26 +39,32 @@ def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeou
     marker = directory / f"{prefix}agent-inflight.json"
     if rio.exists(marker):
         raise ValueError("Agent invocation is already inflight; reconcile before retry")
+    rio.write_json(directory / f"{prefix}agent-launch.json",
+                   launch_record(command, prompt, schema.read_bytes(), task_sha256))
     rio.write_json(marker, {"argv": command, "task_sha256": task_sha256,
                            "started_at": time.time(), "work_directory": str(workspace)})
     started = time.monotonic()
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, start_new_session=True)
+                               stderr=subprocess.PIPE, start_new_session=True)
     rio.write_json(directory / f"{prefix}agent-process.json", {"pid": process.pid, "argv": command})
     errors: list[BaseException] = []
 
-    def capture() -> None:
-        assert process.stdout is not None
+    def capture(stream: BinaryIO, name: str) -> None:
         try:
-            while chunk := os.read(process.stdout.fileno(), 65536):
-                rio.append_bytes(directory / f"{prefix}agent.log", chunk)
+            while chunk := os.read(stream.fileno(), 65536):
+                rio.append_bytes(directory / (prefix + name), chunk)
         except BaseException as error:
             errors.append(error)
         finally:
-            process.stdout.close()
+            stream.close()
 
-    reader = threading.Thread(target=capture, name="trajectory-agent-log", daemon=True)
-    reader.start()
+    assert process.stdout is not None and process.stderr is not None
+    readers = [threading.Thread(target=capture, args=(stream, name),
+                               name="trajectory-" + name, daemon=True)
+               for stream, name in ((process.stdout, "agent-events.jsonl"),
+                                    (process.stderr, "agent.log"))]
+    for reader in readers:
+        reader.start()
     def feed() -> None:
         assert process.stdin is not None
         try:
@@ -83,8 +91,9 @@ def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeou
             process.wait()
     finally:
         sender.join(timeout=10)
-        reader.join(timeout=10)
-        if reader.is_alive() or sender.is_alive():
+        for reader in readers:
+            reader.join(timeout=10)
+        if any(reader.is_alive() for reader in readers) or sender.is_alive():
             raise RuntimeError("Agent log stream is still active; handoff retained for recovery")
         if errors:
             raise RuntimeError("Agent log could not be persisted; handoff retained") from errors[0]
@@ -96,6 +105,7 @@ def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeou
             if failure:
                 record["error"] = str(failure)
             rio.write_json(directory / f"{prefix}agent-exit.json", record)
+            summarize_events(directory, prefix)
         # Exact output bytes and final process status have committed before cleanup.
         shutil.rmtree(workspace)
     if failure:
@@ -103,13 +113,14 @@ def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeou
             raise DecisionTimeoutError("agent exceeded its time limit", review_pass=bool(prefix)) from failure
         raise failure
     if process.returncode:
-        log_path = directory / f"{prefix}agent.log"
-        log = rio.read_text(log_path, errors="replace").lower() if rio.exists(log_path) else ""
+        log = "\n".join(rio.read_text(directory / (prefix + name), errors="replace")
+                        for name in ("agent.log", "agent-events.jsonl")
+                        if rio.exists(directory / (prefix + name))).lower()
         if any(text in log for text in ("401 unauthorized", "incorrect api key", "token has expired", "refresh token has expired")):
             raise RuntimeError("decision authentication failed (401); refresh Codex login before resuming; this is not a formula error")
         if any(text in log for text in ("timed out", "deadline exceeded", "upstream_timeout")):
             raise DecisionTimeoutError("agent transport timed out", review_pass=bool(prefix))
-        raise DecisionOutputError(f"agent failed ({process.returncode}); inspect {log_path}")
+        raise DecisionOutputError(f"agent failed ({process.returncode}); inspect {directory / (prefix + 'agent.log')}")
 
 
 def recover_finished(directory: Path, *, review: bool = False) -> Path:
@@ -145,4 +156,5 @@ def recover_finished(directory: Path, *, review: bool = False) -> Path:
             "task_sha256": invocation["task_sha256"], "sha256": rio.file_sha256(response),
             "original_invocation": invocation,
         })
+        summarize_events(directory, prefix)
     return response

@@ -197,6 +197,8 @@ class MaeDecisionTests(unittest.TestCase):
 
             def respond(*_: object, **__: object) -> None:
                 save(self.directory / 'response.pending.json', {**rejected, 'decision_action': 'adjust'})
+                popen.call_args.kwargs['stdout'].write(b'{"type":"thread.started","thread_id":"plain-files"}\n')
+                popen.call_args.kwargs['stderr'].write(b'diagnostic only\n')
 
             process.communicate.side_effect = respond
             response = replay_campaign._run_agent_once(self.directory / 'task.json', {'agent_command': ['fake']})
@@ -208,6 +210,9 @@ class MaeDecisionTests(unittest.TestCase):
         material = json.loads(prompt.split('\n')[1])
         self.assertEqual(material['last_accepted_round_formula']['expression'], 'sampled_novelty')
         self.assertEqual(replay_campaign.read(response)['decision_action'], 'adjust')
+        self.assertEqual(popen.call_args.args[0].count('--json'), 1)
+        self.assertEqual(replay_campaign.read(self.directory / 'agent-events-summary.json')['thread_ids'], ['plain-files'])
+        self.assertEqual((self.directory / 'agent.log').read_text(), 'diagnostic only\n')
 
     def test_nonfinite_unsafe_and_constant_rankings_are_rejected(self) -> None:
         for expression in ('1', '1 / 0', "__import__('os')"):

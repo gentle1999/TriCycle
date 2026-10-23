@@ -15,7 +15,11 @@ from tricycle_core import record_io as rio
 from tricycle_core.record_ledger import RecordLedger
 from tricycle_sampling.replay import campaign
 from tricycle_sampling.replay.agent_records import invoke, recover_finished
-from tricycle_sampling.replay.decision import DecisionTimeoutError, archive_timeout
+from tricycle_sampling.replay.decision import (
+    DecisionOutputError,
+    DecisionTimeoutError,
+    archive_timeout,
+)
 from tricycle_sampling.replay.runtime_records import initialize, migrate, work_directory
 
 
@@ -156,8 +160,10 @@ def agent_inputs(seed: Path) -> tuple[Path, list[str]]:
     rio.write_json(directory / 'task.json', {'round': 0})
     rio.write_json(directory / 'response-schema.json', {})
     command = [sys.executable, '-c', '''
-import pathlib,sys
-print('English decision progress', flush=True)
+import pathlib,sys,json
+print('English decision progress', file=sys.stderr, flush=True)
+print(json.dumps({'type':'thread.started','thread_id':'test-thread'}), flush=True)
+print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tokens':3}}), flush=True)
 pathlib.Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('{"result":"complete"}')
 ''', '--cd', 'logical', '--output-schema', 'logical', '--output-last-message', 'logical']
     return directory, command
@@ -170,17 +176,24 @@ def test_agent_output_and_logs_go_directly_to_container(seed: Path) -> None:
     assert campaign.read(directory / 'response.pending.json')['result'] == 'complete'
     assert not directory.exists()
     assert campaign.read(directory / 'agent-exit.json')['returncode'] == 0
+    summary = campaign.read(directory / 'agent-events-summary.json')
+    assert summary['thread_ids'] == ['test-thread']
+    assert summary['reported_usage'] == {'input_tokens': 12, 'output_tokens': 3}
+    assert summary['scientific_acceptance'] == 'not_assessed'
+    assert campaign.read(directory / 'agent-launch.json')['task_sha256'] == rio.file_sha256(directory / 'task.json')
     ledger(seed).verify()
 
 
 def test_agent_timeout_retains_logs_and_restart_opportunity(seed: Path) -> None:
     directory, command = agent_inputs(seed)
-    command[2] = "import time; print('started', flush=True); time.sleep(30)"
+    command[2] = "import time,sys; print('started', file=sys.stderr, flush=True); print('{\"type\":\"turn.started\"}', flush=True); time.sleep(30)"
     with pytest.raises(DecisionTimeoutError) as error:
         invoke(directory, '', command, 'Decide in English.', timeout=1, task_sha256=rio.file_sha256(directory / 'task.json'))
     assert archive_timeout(directory, error.value)
     archive = directory / 'timeout-attempts/proposal/0001'
     assert rio.read_text(archive / 'agent.log') == 'started\n'
+    assert campaign.read(archive / 'agent-events-summary.json')['last_turn_event'] == 'turn.started'
+    assert rio.exists(archive / 'agent-launch.json')
     assert not rio.exists(directory / 'agent-inflight.json')
     assert not rio.exists(directory / 'correction-feedback.json')
 
@@ -199,6 +212,24 @@ def test_finished_interrupted_agent_imports_without_rerun(seed: Path) -> None:
     assert campaign.read(directory / 'agent-exit.json')['returncode'] is None
     assert rio.exists(directory / 'agent-inflight.json')
     ledger(seed).verify()
+
+
+@pytest.mark.parametrize(('message', 'expected'), [
+    ('401 unauthorized', RuntimeError),
+    ('upstream_timeout', DecisionTimeoutError),
+    ('unclassified failure', DecisionOutputError),
+])
+def test_event_errors_preserve_existing_failure_classification(
+    seed: Path, message: str, expected: type[Exception],
+) -> None:
+    directory, command = agent_inputs(seed)
+    command[2] = "import json,sys; print(json.dumps({'type':'error','message':sys.argv[1]}), flush=True); sys.exit(1)"
+    command.insert(3, message)
+    with pytest.raises(expected):
+        invoke(directory, '', command, 'Fixed evidence.', timeout=10,
+               task_sha256=rio.file_sha256(directory / 'task.json'))
+    assert campaign.read(directory / 'agent-exit.json')['returncode'] == 1
+    assert campaign.read(directory / 'agent-events-summary.json')['event_counts'] == {'error': 1}
 
 
 def test_backup_includes_committed_wal_while_writer_remains_open(seed: Path, tmp_path: Path) -> None:

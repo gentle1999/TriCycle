@@ -7,6 +7,11 @@ dependencies = ["tricycle-core", "tricycle-bohr", "tricycle-bohrsubmit", "PyYAML
 
 [project.optional-dependencies]
 classical = ["scikit-learn==1.7.2", "rdkit==2026.3.5", "numpy>=2,<3"]
+literature = [
+    "scikit-learn==1.7.2", "rdkit==2026.3.5", "numpy>=2,<3",
+    "xgboost==3.1.1", "hyperopt==0.2.7", "setuptools<81",
+]
+bee = ["torch==2.8.0", "transformers==4.44.2", "rdkit==2026.3.5", "numpy>=2,<3"]
 
 [tool.uv.sources]
 tricycle-core = { workspace = true }
