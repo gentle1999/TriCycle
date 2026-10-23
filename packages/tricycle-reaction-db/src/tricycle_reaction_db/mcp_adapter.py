@@ -9,6 +9,7 @@ between the agent and database.
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
@@ -16,6 +17,7 @@ import math
 import os
 import ssl
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping
@@ -570,6 +572,7 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
     def __init__(self, config: ReactionDatabaseMcpConfig) -> None:
         self.config = config
         self._transport = _McpTransport(config)
+        self._download_transports = threading.local()
 
     @classmethod
     def from_env(
@@ -1241,6 +1244,141 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
             },
         )
 
+    def download_artifact_bytes(self, *, project_id: str, artifact_id: str, size_bytes: int) -> bytes:
+        """Read complete source bytes; never substitute a truncated preview."""
+        if self.config.rest_token:
+            raw, _headers = self._rest_request(
+                "GET", f"/api/artifacts/{uuid.UUID(artifact_id)}/download?project_id={uuid.UUID(project_id)}",
+                None, content_type=None,
+            )
+            return raw
+        transport = getattr(self._download_transports, "transport", None)
+        if transport is None:
+            transport = _McpTransport(self.config)
+            self._download_transports.transport = transport
+        result = transport.call_tool("download_artifact_content", {
+            "project_id": project_id, "artifact_id": artifact_id,
+        })
+        if result.get("artifact_id") != artifact_id or result.get("size_bytes") != size_bytes:
+            raise ReactionDatabaseMcpError("artifact download returned a different identity or size")
+        raw = base64.b64decode(result["content_base64"], validate=True)
+        if len(raw) != size_bytes or sha256(raw).hexdigest() != result.get("content_sha256"):
+            raise ReactionDatabaseMcpError("artifact download integrity check failed")
+        return raw
+
+    def download_artifact_batch_bytes(
+        self, *, project_id: str, artifacts: Mapping[str, int],
+    ) -> dict[str, bytes]:
+        """Read a bounded group through one MCP call, validating every file."""
+        if not 1 <= len(artifacts) <= 32:
+            raise InvalidRequestError("CPU artifact download batches require 1 to 32 files")
+        transport = getattr(self._download_transports, "transport", None)
+        if transport is None:
+            transport = _McpTransport(self.config)
+            self._download_transports.transport = transport
+        result = transport.call_tool("download_artifacts_batch", {
+            "project_id": project_id, "artifact_ids": list(artifacts),
+        })
+        files = result.get("files")
+        if result.get("project_id") != project_id or not isinstance(files, list):
+            raise ReactionDatabaseMcpError("artifact batch download returned an invalid project or files")
+        contents: dict[str, bytes] = {}
+        for item in files:
+            ident = item.get("artifact_id")
+            if ident not in artifacts or ident in contents:
+                raise ReactionDatabaseMcpError("artifact batch download returned unexpected or duplicate files")
+            raw = base64.b64decode(item["content_base64"], validate=True)
+            if (len(raw) != artifacts[ident] or item.get("size_bytes") != len(raw)
+                    or sha256(raw).hexdigest() != item.get("content_sha256")):
+                raise ReactionDatabaseMcpError("artifact batch download integrity check failed")
+            contents[ident] = raw
+        if contents.keys() != artifacts.keys():
+            raise ReactionDatabaseMcpError("artifact batch download omitted requested files")
+        return contents
+
+    def export_artifact_catalog(
+        self, request: ReactionFilterRequest, destination: Path,
+    ) -> Mapping[str, object]:
+        """Snapshot project file notes and latest file timings for cost accounting.
+
+        This query intentionally has no reaction, energy, or ingestion-status
+        filter: failed calculations and pairs with no labels still incur cost.
+        """
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fields = (
+            "id project_id original_filename source_relative_path content_sha256 "
+            "artifact_kind notes running_time_seconds ingestion_status size_bytes"
+        )
+        offset = 0
+        total: int | None = None
+        seen: set[str] = set()
+        pages: list[dict[str, object]] = []
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=destination.parent,
+                prefix=f".{destination.name}.", suffix=".tmp", delete=False,
+            ) as handle:
+                temporary_path = Path(handle.name)
+                while True:
+                    query = (
+                        "{ ArtifactQueryService { list_artifacts("
+                        f"project_id: {json.dumps(request.project_id)}, "
+                        f"limit: {self.config.page_size}, offset: {offset}, "
+                        'sort_by: "created_at", sort_direction: "asc"'
+                        f") {{ items {{ {fields} }} page {{ total limit offset }} }} }} }}"
+                    )
+                    data = self._transport.compose_query(self.config.app_name, query)
+                    result = self._service_method(data, "ArtifactQueryService", "list_artifacts")
+                    items, page = result.get("items"), result.get("page")
+                    if not isinstance(items, list) or not isinstance(page, Mapping):
+                        raise ReactionDatabaseMcpError("artifact catalog has invalid items or pagination")
+                    count = page.get("total")
+                    if (type(count) is not int or count < 0 or page.get("offset") != offset
+                            or page.get("limit") != self.config.page_size
+                            or len(items) > self.config.page_size
+                            or offset + len(items) > count
+                            or (not items and offset < count)):
+                        raise ReactionDatabaseMcpError("artifact catalog pagination is inconsistent")
+                    if total is not None and total != count:
+                        raise ReactionDatabaseMcpError("artifact catalog changed during export; retry a new export")
+                    total = count
+                    for item in items:
+                        if not isinstance(item, Mapping) or item.get("project_id") != request.project_id:
+                            raise ReactionDatabaseMcpError("artifact catalog returned a different project")
+                        ident = item.get("id")
+                        if not isinstance(ident, str) or not ident or ident in seen:
+                            raise ReactionDatabaseMcpError("artifact catalog returned a missing or repeated file ID")
+                        seen.add(ident)
+                        handle.write(json.dumps(dict(item), ensure_ascii=False) + "\n")
+                    pages.append({"offset": offset, "row_count": len(items), "total": count})
+                    offset += len(items)
+                    if offset == total:
+                        break
+            os.replace(temporary_path, destination)
+        except Exception:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+            raise
+        receipt: dict[str, object] = {
+            "api_contract": "reaction-db.mcp.artifact-cost-catalog.v1",
+            "tool_name": "compose_query", "app_name": self.config.app_name,
+            "operation": "ArtifactQueryService.list_artifacts",
+            "project_id": request.project_id, "row_count": offset,
+            "page_count": len(pages), "pages": pages,
+            "filters": {"project_id": request.project_id},
+            "timing_source": "ArtifactSummary.running_time_seconds (latest parse revision)",
+            "timing_unit": "seconds", "timing_basis": "unspecified",
+            "database_transaction_snapshot": False,
+            "destination": str(destination.resolve()),
+            "sha256": sha256(destination.read_bytes()).hexdigest(),
+        }
+        destination.with_suffix(".receipt.json").write_text(
+            json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        )
+        return receipt
+
     def export_thermodynamics_csv(
         self, request: ReactionFilterRequest, destination: Path, *,
         has_activation_gibbs_free_energy: bool | None = None,
@@ -1345,12 +1483,14 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
             raise
+        from .native_costs import timing_metadata
+
         receipt: dict[str, Any] = {
             "api_contract": "reaction-db.mcp.native-thermodynamics-csv.v1",
             "tool_name": tool, "arguments": arguments, "project_id": request.project_id,
             "reaction_smarts": request.reaction_smarts, "cleaned_only": True,
             "profile_policy": "all database-exported profiles; no local selection",
-            "energy_unit": "kcal/mol", "timing_unit": "seconds",
+            "energy_unit": "kcal/mol", **timing_metadata(columns or []),
             "row_count": offset, "page_count": len(pages), "pages": pages,
             "columns": columns, "destination": str(destination),
             "sha256": sha256(destination.read_bytes()).hexdigest(),

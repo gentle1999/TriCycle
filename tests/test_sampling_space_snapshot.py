@@ -12,7 +12,8 @@ from tricycle_sampling.active_learning import load_experiment_spec, prepare_expe
 from tricycle_sampling.space_snapshot import freeze_database_space, verify_frozen_space
 
 
-def _source(tmp_path: Path, *, complete: bool = True, unlabeled: bool = False) -> Path:
+def _source(tmp_path: Path, *, complete: bool = True, unlabeled: bool = False,
+            native_cpu: bool = False) -> Path:
     registry = tmp_path / "registry.csv"
     with registry.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=[
@@ -33,6 +34,14 @@ def _source(tmp_path: Path, *, complete: bool = True, unlabeled: bool = False) -
     )
 
     class Adapter:
+        def export_artifact_catalog(self, request: Any, destination: Path) -> dict[str, Any]:
+            destination.write_text("")
+            result = {"project_id": request.project_id, "row_count": 0,
+                      "filters": {"project_id": request.project_id},
+                      "sha256": hashlib.sha256(b"").hexdigest()}
+            destination.with_suffix(".receipt.json").write_text(json.dumps(result))
+            return result
+
         def export_thermodynamics_csv(
             self, request: Any, destination: Path, *, has_activation_gibbs_free_energy: bool | None = None,
             has_reaction_gibbs_free_energy: bool | None = None,
@@ -42,6 +51,14 @@ def _source(tmp_path: Path, *, complete: bool = True, unlabeled: bool = False) -
                      "mapped_reaction_smiles": f"{smi}.C=CC=C>>C1CC=CCC1",
                      "activation_gibbs_free_energy_kcal_mol": str(10 + i)}
                     for i, smi in enumerate(("Cl/C=C/Cl", "Cl/C=C\\Cl"))]
+            if native_cpu:
+                from tricycle_reaction_db.native_costs import CPU_COLUMNS, PAIR_CPU_COLUMNS
+
+                for i, row in enumerate(rows):
+                    row.update({**dict.fromkeys(CPU_COLUMNS, "1.5"),
+                                **dict.fromkeys(PAIR_CPU_COLUMNS, "2.5"),
+                                "substrate_pair_key": f"pair-{i}",
+                                "substrate_pair_reaction_count": "1"})
             if not complete:
                 rows = rows[:1]
             if unlabeled:
@@ -110,6 +127,36 @@ def test_freeze_rejects_incomplete_ground_truth(tmp_path: Path) -> None:
     assert not (tmp_path / "pin.toml").exists()
 
 
+def test_native_cpu_ledger_is_pinned_and_resolved_without_row_summation(tmp_path: Path) -> None:
+    source = _source(tmp_path, native_cpu=True)
+    pin = tmp_path / "pin.toml"
+    frozen = tmp_path / "frozen"
+    result = freeze_database_space(source, pin, snapshot_id="native-cpu", output_root=frozen)
+    resource = result["pools"]["autode"]["resources"]
+    assert (frozen / resource).read_bytes() == (source / resource).read_bytes()
+    config = tmp_path / "experiment.toml"
+    config.write_text('pair_batch_size=1\nround_count=2\nexpected_pair_count=2\n'
+                      f'[dataset]\nfrozen_space_config={json.dumps(str(pin))}\n')
+    spec = load_experiment_spec(config)
+    assert spec.cost_column == "substrate_pair_total_cpu_time_hours"
+    assert spec.cost_unit == "core_hours"
+    assert next(p for p in spec.projects if p.name == "autode").resources == frozen / resource
+    (frozen / resource).write_text("changed cost evidence")
+    with pytest.raises(ValueError, match="file changed"):
+        verify_frozen_space(pin)
+
+
+def test_freeze_rejects_native_cpu_ledger_with_stale_source_proof(tmp_path: Path) -> None:
+    source = _source(tmp_path, native_cpu=True)
+    path = source / "candidates/autode/native-pair-cpu-times.receipt.json"
+    proof = json.loads(path.read_text())
+    proof["source_sha256"] = "old collection"
+    path.write_text(json.dumps(proof))
+    with pytest.raises(ValueError, match="native CPU pair ledger proof changed"):
+        freeze_database_space(source, tmp_path / "pin.toml", snapshot_id="native-cpu",
+                              output_root=tmp_path / "frozen")
+
+
 def test_freeze_rejects_gt_as_candidate(tmp_path: Path) -> None:
     source = _source(tmp_path)
     manifest_path = source / "manifest.json"
@@ -156,3 +203,93 @@ def test_freeze_requires_native_filter_provenance(tmp_path: Path) -> None:
     path.write_text(json.dumps(receipt))
     with pytest.raises(ValueError, match="requires the native database activation-label filter"):
         freeze_database_space(source, tmp_path / "pin.toml", snapshot_id="labeled-v3", output_root=tmp_path / "frozen")
+
+
+def _input_costs(source: Path, cost_root: Path) -> Path:
+    """Build independent full-coverage evidence with one incomplete candidate cost."""
+    import shutil
+
+    manifest = {"pools": {}}
+    for project in json.loads((source / "manifest.json").read_text())["projects"]:
+        name, pid = project["name"], project["project_id"]
+        folder = cost_root / name
+        folder.mkdir(parents=True)
+        role = "evaluation" if project["role"] == "evaluation" else "candidates"
+        shutil.copyfile(source / role / name / "artifact-catalog.jsonl", folder / "artifact-catalog.jsonl")
+        (folder / "artifact-cpu-times.jsonl").write_text("")
+        empty_hash = hashlib.sha256(b"").hexdigest()
+        cpu = {"project_id": pid, "source_catalog_sha256": empty_hash, "sha256": empty_hash}
+        (folder / "artifact-cpu-times.receipt.json").write_text(json.dumps(cpu))
+        rows = []
+        for ene in ("000000000001", "000000000003"):
+            missing = int(name == "autode" and ene.endswith("3"))
+            rows.append({
+                "project_id": pid, "pair_id": ene + "+000000000002", "ene_id": ene,
+                "diene_id": "000000000002", "requested_file_count": 2,
+                "requested_missing_cpu_time_count": missing, "requested_total_core_hours": 1,
+                "requested_total_cpu_time_seconds": 3600, "requested_known_cpu_time_seconds": 3600,
+                "requested_cost_status": "missing-cpu-time" if missing else "complete-recorded-cpu-time",
+            })
+        ledger = folder / "requested-pair-costs.csv"
+        with ledger.open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        proof = {"project_id": pid, "ledger_sha256": hashlib.sha256(ledger.read_bytes()).hexdigest(),
+                 "source_sha256": empty_hash, "cpu_evidence_sha256": empty_hash, "pair_count": 2,
+                 "cpu_aggregation_policy": "sum-known-cpu-times-v1"}
+        (folder / "requested-costs.json").write_text(json.dumps(proof))
+        manifest["pools"][name] = {"requested_costs": proof}
+    (cost_root / "manifest.json").write_text(json.dumps(manifest))
+    return cost_root
+
+
+def test_input_costs_override_native_view_and_preserve_partial_status(tmp_path: Path) -> None:
+    source = _source(tmp_path, native_cpu=True)
+    costs = _input_costs(source, tmp_path / "costs")
+    pin = tmp_path / "pin.toml"
+    result = freeze_database_space(source, pin, snapshot_id="all-input", input_cost_root=costs,
+                                   output_root=tmp_path / "frozen")
+    pool = result["pools"]["autode"]
+    assert pool["pairs_with_partial_cpu_time"] == 1
+    assert pool["cost_column"] == "requested_total_core_hours"
+    root = Path(result["root"])
+    assert (root / pool["native_cost_resources"]).is_file()
+    assert (root / pool["resources"]).read_bytes() == (costs / "autode/requested-pair-costs.csv").read_bytes()
+    config = tmp_path / "experiment.toml"
+    config.write_text('pair_batch_size=1\nround_count=2\nexpected_pair_count=2\n'
+                      'cost_column="requested_total_core_hours"\n'
+                      f'[dataset]\nfrozen_space_config={json.dumps(str(pin))}\n')
+    spec = load_experiment_spec(config)
+    assert next(p for p in spec.projects if p.name == "autode").resources == root / pool["resources"]
+    with pytest.raises(ValueError, match="incomplete CPU"):
+        prepare_experiment(spec, output_root=tmp_path / "experiment")
+
+
+@pytest.mark.parametrize("damage", ["stale-ledger", "wrong-project", "incomplete-coverage", "wrong-catalog"])
+def test_input_costs_reject_unverified_or_incomplete_bindings(tmp_path: Path, damage: str) -> None:
+    source = _source(tmp_path, native_cpu=True)
+    costs = _input_costs(source, tmp_path / "costs")
+    folder = costs / "autode"
+    ledger = folder / "requested-pair-costs.csv"
+    proof_path = folder / "requested-costs.json"
+    proof = json.loads(proof_path.read_text())
+    if damage == "stale-ledger":
+        ledger.write_bytes(ledger.read_bytes() + b"changed")
+    elif damage == "wrong-project":
+        proof["project_id"] = "another-project"
+    elif damage == "wrong-catalog":
+        (folder / "artifact-catalog.jsonl").write_text("different catalog")
+    else:
+        ledger.write_text("\n".join(ledger.read_text().splitlines()[:2]) + "\n")
+        proof["ledger_sha256"] = hashlib.sha256(ledger.read_bytes()).hexdigest()
+        proof["pair_count"] = 1
+    proof_path.write_text(json.dumps(proof))
+    manifest_path = costs / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["pools"]["autode"]["requested_costs"] = proof
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="input-pair"):
+        freeze_database_space(source, tmp_path / "pin.toml", snapshot_id="all-input",
+                              input_cost_root=costs, output_root=tmp_path / "frozen")
+    assert not (tmp_path / "frozen").exists()

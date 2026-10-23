@@ -17,6 +17,7 @@ New analysis outputs belong in `reports/<topic>/<report-id>/`, outside source ru
 | `sampling/route_audit.py` | Checks executed intelligent decisions, replays rankings, and summarizes stage-specific structure, cost, and route changes |
 | `sampling/rxnresid_active_learning_analysis.py` | Cost correction, merging, and plotting of downloaded sampling trajectories |
 | `sampling/reaction_collection_distribution.py` | Offline distributions of reaction collections, route coverage, and costs |
+| `sampling/cost_efficiency_audit.py` | Reconstruct recorded pair costs, stage-wise gains, threshold attainment and matched-budget errors without model execution |
 
 Use the specific analysis modules below; no `tools/` forwarding entry points are maintained. `tricycle-sampling` owns structural features, validation feedback, cost metrics, and runtime summaries for online exploration. `tricycle-reaction-db` owns database substrate identity adaptation.
 

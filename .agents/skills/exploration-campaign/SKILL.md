@@ -13,6 +13,16 @@ For a new matched comparison use `python -m tricycle_sampling.replay.suite prepa
 
 Read comparison methods from `sampling_strategies`. Baselines use the shared numerical adapter; intelligent strategies follow their selected protocol. Check `suite.json`, `preflight.json`, and each `experiment.json` for initial sets, seed/round counts, batch sizes, epochs, evaluation, and concurrency limits. Supported preparation shapes constrain this suite, not every campaign's budget.
 
+Bind the additional all-input-pair CPU ledger for realized experiment cost:
+`requested-pair-costs.csv`, column `requested_total_core_hours`, unit `core_hours`.
+Record its project, path, SHA-256, missing counts and file-attribution evidence.
+Charge every selected pair once, including initial selections and attempts with
+no valid label. Failed optimizations and retries remain in the file-level sum.
+Do not replace this ledger with the native reaction-space pair summary or add
+both totals. Strict preparation rejects incomplete CPU evidence; preserve known
+lower bounds and unassigned files, and never weaken that gate implicitly.
+Actual future costs remain private to replay until the pair is selected.
+
 `autonomous-core-hours-mae-v1` compares GT MAE at fixed cumulative proxy core-hour budgets using only the latest completed checkpoint within each budget. Do not extrapolate or stop/switch based on GT performance. Estimate costs from revealed history only, without unknown actual costs in acquisition. Evaluation nodes are not hard spending guarantees. Fixed proxy-panel feedback differs from main-model full-pool GT error. Read seed launch gates from `rollout.pilot_evaluations`; do not eliminate strategies by evaluation error.
 
 All jobs share a persistent Bohr group. Isolate failures per seed and preserve inflight state, accepted decisions, and receipts. Never resubmit blindly. Source/config/data/worker hash mismatches reject continuation by default; do not refresh historical hashes to migrate experiments.

@@ -34,7 +34,7 @@ COLLECTION_FIELDS = [
     "diene_id",
     "diene_smiles",
 ]
-RESOURCE_FIELDS = ["ene_id", "diene_id", "ts_compute_seconds_sum"]
+RESOURCE_FIELDS = ["ene_id", "diene_id", "substrate_pair_total_cpu_time_hours"]
 
 
 class DatabaseExportAdaptationTests(unittest.TestCase):
@@ -306,10 +306,12 @@ class RxnResidActiveLearningTests(unittest.TestCase):
         self.assertNotIn("pip install", launcher)
         self.assertNotIn("runtime_ready", launcher)
 
-    def test_missing_materialized_cost_is_zero_without_unit_conversion(self) -> None:
-        self.assertEqual(parse_materialized_cost(""), (0.0, True))
-        self.assertEqual(parse_materialized_cost(None), (0.0, True))
+    def test_materialized_cpu_hours_are_not_converted_and_missing_is_not_free(self) -> None:
+        for value in ("", None, "nan", "inf", "bad", True):
+            with self.assertRaises(ValueError):
+                parse_materialized_cost(value)
         self.assertEqual(parse_materialized_cost("3600"), (3600.0, False))
+        self.assertEqual(parse_materialized_cost("0"), (0.0, False))
 
     def test_pair_pool_retains_pairs_without_project_labels(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -335,8 +337,8 @@ class RxnResidActiveLearningTests(unittest.TestCase):
                 resource_path,
                 RESOURCE_FIELDS,
                 [
-                    {"ene_id": "ene-0", "diene_id": "diene-0", "ts_compute_seconds_sum": "7"},
-                    {"ene_id": "ene-1", "diene_id": "diene-0", "ts_compute_seconds_sum": ""},
+                    {"ene_id": "ene-0", "diene_id": "diene-0", "substrate_pair_total_cpu_time_hours": "7"},
+                    {"ene_id": "ene-1", "diene_id": "diene-0", "substrate_pair_total_cpu_time_hours": "3"},
                 ],
             )
             gt = normalize_collection(gt_path, "ground-truth")
@@ -345,13 +347,30 @@ class RxnResidActiveLearningTests(unittest.TestCase):
                 gt,
                 project,
                 resource_path,
-                cost_column="ts_compute_seconds_sum",
+                cost_column="substrate_pair_total_cpu_time_hours",
             )
             self.assertEqual(len(pool), 2)
             self.assertEqual(pool[0]["project_label_row_count"], "1")
             self.assertEqual(pool[1]["project_label_row_count"], "0")
-            self.assertEqual(pool[1]["materialized_sampling_cost_core_hours"], "0")
-            self.assertEqual(pool[1]["cost_was_missing"], "true")
+            self.assertEqual(pool[0]["materialized_sampling_cost_core_hours"], "7")
+            self.assertEqual(pool[1]["materialized_sampling_cost_core_hours"], "3")
+            self.assertEqual(pool[1]["cost_was_missing"], "false")
+            for column in ("total_cpu_time_hours", "substrate_pair_transition_state_cpu_time_hours",
+                           "ts_compute_seconds_sum"):
+                with self.assertRaisesRegex(ValueError, "CPU-hour|substrate_pair_total"):
+                    build_pair_pool(gt, project, resource_path, cost_column=column)
+            _write(resource_path, RESOURCE_FIELDS, [
+                {"ene_id": "ene-0", "diene_id": "diene-0", "substrate_pair_total_cpu_time_hours": "7"},
+            ])
+            with self.assertRaisesRegex(ValueError, "ene-1.*missing"):
+                build_pair_pool(gt, project, resource_path,
+                                cost_column="substrate_pair_total_cpu_time_hours")
+            repeated = {"ene_id": "ene-0", "diene_id": "diene-0",
+                        "substrate_pair_total_cpu_time_hours": "7"}
+            _write(resource_path, RESOURCE_FIELDS, [repeated, repeated])
+            with self.assertRaisesRegex(ValueError, "duplicate resource pair"):
+                build_pair_pool(gt, project, resource_path,
+                                cost_column="substrate_pair_total_cpu_time_hours")
 
     def test_collect_results_writes_trajectory_and_seed_summary(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

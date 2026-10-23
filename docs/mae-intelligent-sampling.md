@@ -70,6 +70,54 @@ Residuals for newly revealed labels use the previous checkpoint's predictions be
 
 ## Core-hour budgets and statistics
 
+### Required all-input-pair cost ledger
+
+Matched sampling experiments must explicitly bind the additional
+`requested-pair-costs.csv` ledger for each project, with
+`cost_column = "requested_total_core_hours"` and `cost_unit = "core_hours"`.
+Use the ledger for the entire input-pair sampling universe, including failed
+optimizations, unconverged attempts, retries and inputs without valid labels.
+Do not replace it with `native-pair-cpu-times.csv`, which describes a different
+reaction-space scope, or add the two ledgers together.
+
+The experiment record must retain the ledger path, SHA-256, project ID, column,
+unit, file-level provenance, missing-CPU counts and unassigned-file inventory.
+Every selected input pair must join exactly once by project and input ene/diene
+IDs. The ledger deduplicates project-scoped artifact file IDs; separate retry
+files remain separate charges. The initial batch and all later selected pairs
+are charged once, even when they yield no training label:
+
+```text
+CumulativeCost(t) = sum(requested_total_core_hours[p]
+                        for p in unique selected input pairs through round t)
+```
+
+`requested_total_core_hours` already contains CPU seconds divided by 3600.
+Do not convert it again, multiply by cores, sum reaction/profile rows, or use
+elapsed time as a substitute. The ledger retains known CPU contributions even
+when incomplete; `requested_missing_cpu_time_count` and `requested_cost_status`
+must accompany the totals. Such values are lower bounds, not complete costs.
+Current strict experiment preparation rejects incomplete CPU evidence; resolving
+it or adopting a different accounting policy requires an explicit decision.
+Do not silently zero-fill, drop affected pairs, or change the acceptance gate.
+Files lacking unique input-pair attribution remain separately reported without
+guessed allocation. Label coverage and CPU-accounting completeness are distinct.
+
+An explicitly authorized known-cost run may use a separate derived core-hour
+table without per-pair completeness indicators. Record that the accounting
+policy uses known CPU lower bounds and bind the original ledger by hash; retain
+its original evidence unchanged. This does not certify complete costs or change
+the default strict preparation gate.
+
+All strategies and seeds in a comparison bind the same ledger version for a
+given project. Actual per-pair costs remain private until acquisition reveals
+that pair; before selection, use only cost estimates calibrated from revealed
+history. Historical experiments retain their original cost bindings unless a
+separate retrospective accounting output is requested. No experiment is
+authorized merely by updating these details.
+
+### Budget evaluation
+
 New configurations use `decision_protocol.name="autonomous-core-hours-mae-v1"`, targeting GT MAE at a given cumulative proxy-computation cost. Evaluation nodes come from `decision_protocol.evaluation_budgets_core_hours`; they are not one universal allowance across spaces and do not guarantee that a batch with unknown actual duration stays within budget.
 
 At each core-hour node, use the latest completed checkpoint within budget for each seed. Do not choose historical best MAE, use over-budget points, or extrapolate past actual coverage. Paired differences require the same seed and core-hour budget. Primary comparisons require common seed coverage. Monitoring plots may show incomplete trajectories but must identify available seed counts per point; missing values are not zero, and completed-seed means do not represent complete experiments.

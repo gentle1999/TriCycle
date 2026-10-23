@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -14,6 +15,9 @@ from tricycle_core.io import write_delimited as _write_csv
 
 from tricycle_reaction_db import ReactionThermodynamicsCsvAdapter
 
+from .artifact_costs import append_requested_costs
+from .cpu_times import ArtifactCostAdapter
+from .native_costs import write_native_pair_cpu_times
 from .substrate_adaptation import adapt_database_export
 
 
@@ -26,6 +30,18 @@ def _optional_path(value: object, *, base: Path) -> Path | None:
     if value is None or not str(value).strip():
         return None
     return _resolve_path(value, base=base)
+
+
+def _supplement_costs(folder: Path, adapted: dict[str, object], project_id: str) -> None:
+    costs = append_requested_costs(folder, project_id=project_id)
+    adapted["requested_costs"] = costs
+    adapted["sha256"] = costs["collection_sha256"]
+    native_costs = write_native_pair_cpu_times(folder, project_id=project_id)
+    if native_costs is not None:
+        adapted["native_pair_cpu_times"] = native_costs
+    (folder / "adaptation.json").write_text(
+        json.dumps(adapted, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+    )
 
 def export_database_collections(
     config_path: Path, *, live: bool = False, adapter: ReactionThermodynamicsCsvAdapter | None = None,
@@ -67,6 +83,10 @@ def export_database_collections(
         "tool_name": "export_mapped_reaction_thermodynamics_csv",
         "export_filters": export_filters,
         "profile_policy": "all database-exported profiles; no label selection",
+        "requested_cost_policy": "all project calculation files grouped by input-pair notes, deduplicated by file ID",
+        "requested_cost_timing_basis": "sum verified CPU contributions only; database seconds remain untrusted",
+        "sampling_cost_column": "substrate_pair_total_cpu_time_hours",
+        "sampling_cost_unit": "core_hours",
         "projects": projects, "dry_run": not live,
     }
     if not live:
@@ -85,11 +105,15 @@ def export_database_collections(
         raw = folder / "database-export.csv"
         print(f"Exporting {project['name']} using the database CSV tool", flush=True)
         exported = adapter.export_thermodynamics_csv(request, raw, **export_filters)
+        catalog = adapter.export_artifact_catalog(request, folder / "artifact-catalog.jsonl")
         aliases = _optional_path(project.get("source_aliases"), base=config_path.parent)
         adapted = adapt_database_export(
             raw, registry, folder, source_aliases=aliases, project_id=project["project_id"]
         )
-        manifests[project["name"]] = {"export": dict(exported), "adaptation": adapted}
+        _supplement_costs(folder, adapted, project["project_id"])
+        manifests[project["name"]] = {
+            "export": dict(exported), "artifact_catalog": dict(catalog), "adaptation": adapted,
+        }
         print(
             f"{project['name']}: {adapted['row_count']} rows; "
             f"matches {adapted['match_status_counts']}", flush=True,
@@ -106,8 +130,22 @@ def export_database_collections(
         "Matching uses structures only and optional project-specific, database-verified "
         "reactant aliases. No TS input-source reassignment or row expansion is applied.\n\n"
         "Different thermodynamics profiles are preserved separately. This export does not "
-        "choose a training-label policy. Phase runtimes are exported values, not a complete "
-        "sampling cost ledger; failed attempts and shared resources require the separate ledger. "
+        "choose a training-label policy. Native *_cpu_time_hours fields are CPU hours. "
+        "When present, native-pair-cpu-times.csv retains one identical database pair summary "
+        "per substrate pair; substrate_pair_total_cpu_time_hours is used directly as core-hours "
+        "without a seconds conversion or core multiplier. Never sum its repeated reaction rows. "
+        "Missing native CPU values remain blank and cannot be treated as zero cost. "
+        "Native pair totals cover exported pairs and do not establish cross-pair shared-file deduplication. "
+        "Phase runtimes are exported values, not a complete "
+        "sampling cost ledger. `requested-pair-costs.csv` groups every catalogued calculation "
+        "file by its input-pair notes, including failures and retries, once per file ID. "
+        "Pairs without successful labels remain in this ledger. Pair costs appended to "
+        "profile rows repeat and must be charged once per project/pair. "
+        "`unassigned-cost-files.jsonl` preserves files without unique pair notes; no shared "
+        "substrate allocation is guessed. CPU totals sum all known verified CPU contributions "
+        "even when some are missing; missing counts and coverage status remain explicit. "
+        "With no verified CPU evidence the sum is zero and marked missing, not complete. "
+        "Database seconds have unverified CPU/wall-clock semantics and never supply CPU totals. "
         "Missing fields remain blank. Receipts record source hashes and pagination; "
         "the database does not provide a cross-page transaction snapshot.\n",
         encoding="utf-8",
@@ -155,7 +193,13 @@ def adapt_database_collections(
         adapted = adapt_database_export(
             raw, registry, folder, source_aliases=aliases, project_id=project["project_id"]
         )
-        manifest["pools"][project["name"]] = {"export": exported, "adaptation": adapted}
+        pool = {"export": exported, "adaptation": adapted}
+        if (folder / "artifact-catalog.jsonl").exists():
+            _supplement_costs(folder, adapted, project["project_id"])
+            pool["artifact_catalog"] = json.loads(
+                (folder / "artifact-catalog.receipt.json").read_text(encoding="utf-8")
+            )
+        manifest["pools"][project["name"]] = pool
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     summary = [
         "# Export and substrate matching statistics", "",
@@ -207,6 +251,108 @@ def _main_adapt_database(args: argparse.Namespace) -> int:
     return 0
 
 
+def export_requested_cpu_costs(
+    config_path: Path, *, source_roots: list[Path], live: bool = False,
+    output_root: Path | None = None, adapter: ArtifactCostAdapter | None = None,
+    workers: int = 4, resume: bool = False,
+) -> dict[str, object]:
+    """Export a CPU-only pair ledger without querying or changing reaction labels."""
+    from tricycle_reaction_db import McpReactionDatabaseAdapter, ReactionFilterRequest
+
+    from .cpu_times import LocalArtifactIndex, export_cpu_evidence
+
+    if not 1 <= workers <= 8:
+        raise ValueError("CPU export workers must be between 1 and 8")
+    config_path = config_path.resolve()
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    projects = config["projects"]
+    names = [project["name"] for project in projects]
+    if not names or len(set(names)) != len(names) or any(
+        not name or Path(name).name != name or name in {".", ".."} for name in names
+    ):
+        raise ValueError("project names must be unique directory names")
+    plan = {"projects": projects, "policy": "gaussian-job-cpu-only-v1", "dry_run": not live,
+            "cpu_aggregation_policy": "sum-known-cpu-times-v1",
+            "source_roots": [str(path.resolve()) for path in source_roots]}
+    if not live:
+        return plan
+    if adapter is None:
+        adapter = McpReactionDatabaseAdapter.from_env(Path.cwd() / ".env")
+    root = (output_root or timestamped_run_directory(Path("artifacts/datasets"), "requested-cpu-costs")).resolve()
+    if resume:
+        manifest = json.loads((root / "manifest.json").read_text())
+        if ((root / "request.toml").read_bytes() != config_path.read_bytes()
+                or manifest["projects"] != projects or manifest["source_roots"] != plan["source_roots"]):
+            raise ValueError("CPU export resume inputs do not match the existing request")
+        manifest["status"] = "exporting-cpu"
+        manifest["cpu_aggregation_policy"] = plan["cpu_aggregation_policy"]
+    else:
+        root.mkdir(parents=True, exist_ok=False)
+        shutil.copyfile(config_path, root / "request.toml")
+        manifest = {**plan, "root": str(root), "pools": {}, "status": "exporting"}
+    manifest_path = root / "manifest.json"
+    def save() -> None:
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    save()
+    print("Indexing local artifact sources", flush=True)
+    sources = LocalArtifactIndex(source_roots)
+    for project in projects:
+        folder = root / project["name"]
+        folder.mkdir(exist_ok=True)
+        catalog = folder / "artifact-catalog.jsonl"
+        if not (resume and catalog.with_suffix(".receipt.json").exists()):
+            print(f"Catalog: {project['name']}", flush=True)
+            adapter.export_artifact_catalog(ReactionFilterRequest(project["project_id"]), catalog)
+        manifest["pools"][project["name"]] = {
+            "catalog": json.loads(catalog.with_suffix(".receipt.json").read_text())
+        }
+        save()
+        print(f"Extracting CPU times: {project['name']}", flush=True)
+        cpu = export_cpu_evidence(folder, project_id=project["project_id"], adapter=adapter,
+                                  sources=sources, workers=workers)
+        costs = append_requested_costs(folder, project_id=project["project_id"], append_collection=False)
+        manifest["pools"][project["name"]].update({"cpu_evidence": cpu, "requested_costs": costs})
+        save()
+    manifest["status"] = "complete"
+    combined: list[dict[str, object]] = []
+    combined_columns: list[str] = []
+    for project in projects:
+        with (root / project["name"] / "requested-pair-costs.csv").open(newline="", encoding="utf-8") as handle:
+            table = csv.DictReader(handle)
+            combined_columns = ["pool", *(table.fieldnames or [])]
+            combined.extend({"pool": project["name"], **row} for row in table)
+    combined_path = root / "requested-pair-costs.csv"
+    _write_csv(combined_path, combined_columns, combined)
+    manifest["combined_ledger"] = {"path": str(combined_path), "sha256": _sha256(combined_path),
+                                   "pair_count": len(combined)}
+    save()
+    (root / "README.md").write_text(
+        "# Requested computation CPU costs\n\n"
+        "Each project's requested-pair-costs.csv sums hash-verified Gaussian Job cpu time "
+        "by input ene/diene IDs from database file notes, once per artifact file ID. "
+        "Failed calculations and retries are included. Elapsed time is never added. "
+        "CPU core-hours equal CPU seconds / 3600, without a core-count multiplier.\n\n"
+        "Pair totals sum all known CPU contributions, including available footers from incomplete files. "
+        "Missing CPU contributions do not suppress totals; missing counts and coverage status "
+        "identify partial sums. With no known contribution the sum is zero, not a claim of zero use. "
+        "Unassigned notes remain in unassigned-cost-files.jsonl. "
+        "Files absent from the database and shared substrates without pair notes are outside pair totals. "
+        "Database running_time_seconds are retained only as original evidence. "
+        "No reaction labels, database values, or frozen snapshots were changed.\n",
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def _main_cpu_costs(args: argparse.Namespace) -> int:
+    result = export_requested_cpu_costs(
+        args.config, source_roots=args.source_root, live=args.live,
+        output_root=args.output_root, workers=args.workers, resume=args.resume,
+    )
+    print(json.dumps({key: value for key, value in result.items() if key != "pools"}, indent=2))
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -220,6 +366,14 @@ def main() -> None:
     adapt.add_argument("--root", type=Path, required=True)
     adapt.add_argument("--output-root", type=Path)
     adapt.set_defaults(func=_main_adapt_database)
+    costs = commands.add_parser("cpu-costs")
+    costs.add_argument("--config", type=Path, required=True)
+    costs.add_argument("--source-root", type=Path, action="append", default=[])
+    costs.add_argument("--output-root", type=Path)
+    costs.add_argument("--workers", type=int, default=4)
+    costs.add_argument("--resume", action="store_true")
+    costs.add_argument("--live", action="store_true")
+    costs.set_defaults(func=_main_cpu_costs)
     args = parser.parse_args()
     args.func(args)
 

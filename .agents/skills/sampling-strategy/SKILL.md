@@ -11,6 +11,19 @@ Use when candidate pool, history, and current predictions are ready for the next
 
 For database refreshes, use [export and substrate adaptation](../reaction-db-export-rxnresid/SKILL.md) under the [adaptation contract](../../../docs/reaction-dataset-adaptation.md), freezing data hashes, identities, and matching strategy. Retain the complete unsampled pool, unique IDs, current predictions, and revealed valid-label history.
 
+Matched experiments must explicitly use the additional all-input
+`requested-pair-costs.csv` ledger with `cost_column = "requested_total_core_hours"`
+and `cost_unit = "core_hours"`. Include failed optimizations, retries and
+unlabeled attempts. Freeze its path, hash, project and provenance for every
+comparison. Charge each selected input pair once, including the initial batch;
+the ledger already deduplicates file IDs. Do not convert hours again, multiply
+by cores, or sum reaction rows. The native reaction-space pair ledger is a
+separate view, not a substitute or an additive charge. Missing/incomplete CPU
+evidence blocks strict preparation; preserve known lower bounds and missing
+counts without silently zero-filling or omitting pairs. Actual costs stay out
+of acquisition inputs until revealed. See the experiment guide's
+[required cost ledger](../../../docs/mae-intelligent-sampling.md#required-all-input-pair-cost-ledger).
+
 Prior structures/route counts may be available in advance. Future labels, calculation success, actual timings, GT metrics, and unsampled residuals cannot guide acquisition. Proxy/GT structure overlap alone is not label leakage; distinguish label origin and permitted use.
 
 The current `LITERATURE_BASELINE_STRATEGIES` profile contains predictive-uncertainty, latin-hypercube, ucb, distance-uncertainty-product, and uncertainty-kriging-believer. Each has a distinct primary citation in `packages/tricycle-sampling/src/tricycle_sampling/protocols.py`; see [methods and evidence](../../../docs/sampling-baselines.md). Random/epistemic/aleatoric are separate strategies outside the main comparison.

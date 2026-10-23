@@ -103,6 +103,21 @@ def _validate_source(root: Path) -> tuple[dict[str, Any], Path, list[dict[str, s
             "labeled_rows": labeled_rows, "labeled_pairs": len(labeled_pairs),
             "substrate_match_policy": adaptation["substrate_match_policy"],
         }
+        if "substrate_pair_total_cpu_time_hours" in native[0]:
+            cost_path = folder / "native-pair-cpu-times.csv"
+            proof_path = cost_path.with_suffix(".receipt.json")
+            if not cost_path.is_file() or not proof_path.is_file():
+                raise ValueError(f"native CPU export requires a verified pair ledger: {name}")
+            proof = json.loads(proof_path.read_text())
+            if (proof.get("project_id") != pid or proof.get("sha256") != _hash(cost_path)
+                    or proof.get("source_sha256") != _hash(adapted)
+                    or proof.get("cost_column") != "substrate_pair_total_cpu_time_hours"
+                    or proof.get("cost_unit") != "core_hours"):
+                raise ValueError(f"native CPU pair ledger proof changed: {name}")
+            pools[name].update({
+                "resources": f"{relative}/native-pair-cpu-times.csv",
+                "cost_column": "substrate_pair_total_cpu_time_hours", "cost_unit": "core_hours",
+            })
     if evaluation_count != 1:
         raise ValueError("snapshot requires exactly one ground-truth pool")
     return source, registry, safe_registry, pools
@@ -129,8 +144,64 @@ def verify_frozen_space(config_path: Path) -> dict[str, Any]:
     return {"root": str(root), "manifest_sha256": pin["manifest_sha256"], **manifest}
 
 
+def _validate_input_costs(
+    cost_root: Path, source_root: Path, pools: dict[str, Any], registry: list[dict[str, str]],
+) -> dict[str, dict[str, Any]]:
+    """Validate independent all-input ledgers without promoting partial sums to full costs."""
+    manifest = json.loads((cost_root / "manifest.json").read_text())
+    expected = {row["ene_id"] + "+" + row["diene_id"] for row in registry}
+    bindings = {}
+    for name, pool in pools.items():
+        folder = _inside(cost_root, name)
+        ledger = folder / "requested-pair-costs.csv"
+        proof = json.loads((folder / "requested-costs.json").read_text())
+        cpu = json.loads((folder / "artifact-cpu-times.receipt.json").read_text())
+        catalog_hash = _hash(folder / "artifact-catalog.jsonl")
+        source_catalog = (source_root / pool["collection"]).parent / "artifact-catalog.jsonl"
+        if (proof != manifest["pools"][name]["requested_costs"]
+                or proof.get("project_id") != pool["project_id"]
+                or proof.get("ledger_sha256") != _hash(ledger)
+                or proof.get("source_sha256") != catalog_hash
+                or catalog_hash != _hash(source_catalog)
+                or cpu.get("project_id") != pool["project_id"]
+                or cpu.get("source_catalog_sha256") != catalog_hash
+                or cpu.get("sha256") != _hash(folder / "artifact-cpu-times.jsonl")
+                or proof.get("cpu_evidence_sha256") != cpu["sha256"]
+                or proof.get("cpu_aggregation_policy") != "sum-known-cpu-times-v1"):
+            raise ValueError(f"input-pair cost evidence changed or differs from export: {name}")
+        rows = _rows(ledger)
+        if (len(rows) != len(expected) or {row["pair_id"] for row in rows} != expected
+                or proof.get("pair_count") != len(rows)):
+            raise ValueError(f"input-pair ledger must cover the complete registry once: {name}")
+        partial = 0
+        for row in rows:
+            missing, count = int(row["requested_missing_cpu_time_count"]), int(row["requested_file_count"])
+            hours = float(row["requested_total_core_hours"])
+            seconds = float(row["requested_total_cpu_time_seconds"])
+            known = float(row["requested_known_cpu_time_seconds"])
+            status = "missing-cpu-time" if missing else "complete-recorded-cpu-time"
+            if (row["project_id"] != pool["project_id"]
+                    or row["pair_id"] != row["ene_id"] + "+" + row["diene_id"]
+                    or count < 1 or not 0 <= missing <= count
+                    or not all(math.isfinite(value) and value >= 0 for value in (hours, seconds, known))
+                    or not math.isclose(hours * 3600, seconds, abs_tol=1e-6)
+                    or not math.isclose(seconds, known, abs_tol=1e-6)
+                    or row["requested_cost_status"] != status):
+                raise ValueError(f"invalid input-pair CPU cost or coverage status: {name}")
+            partial += bool(missing)
+        bindings[name] = {
+            "input_pair_count": len(rows), "pairs_with_partial_cpu_time": partial,
+            "pairs_with_complete_cpu_time": len(rows) - partial,
+            "cost_scope": "all-input-pairs-including-failed-and-unlabeled-attempts",
+            "cost_column": "requested_total_core_hours", "cost_unit": "core_hours",
+            "cost_completeness": "partial-lower-bounds" if partial else "complete-recorded-cpu-time",
+        }
+    return bindings
+
+
 def freeze_database_space(
     source_root: Path, pin_config: Path, *, snapshot_id: str, output_root: Path | None = None,
+    input_cost_root: Path | None = None,
 ) -> dict[str, Any]:
     """Pin the exact database-filtered export; do not filter or rewrite rows."""
     source_root, pin_config = source_root.resolve(), pin_config.resolve()
@@ -139,11 +210,21 @@ def freeze_database_space(
     if pin_config.exists():
         raise ValueError("snapshot pin already exists; do not replace a frozen space")
     source, registry, safe_registry, pools = _validate_source(source_root)
+    cost_bindings = {}
+    if input_cost_root is not None:
+        input_cost_root = input_cost_root.resolve()
+        cost_bindings = _validate_input_costs(input_cost_root, source_root, pools, safe_registry)
     root = (output_root or timestamped_run_directory(WORKDIR / "artifacts" / "datasets", snapshot_id)).resolve()
     if root == source_root or source_root in root.parents or root in source_root.parents:
         raise ValueError("snapshot output must be independent of its source")
+    if input_cost_root is not None and (
+        root == input_cost_root or input_cost_root in root.parents or root in input_cost_root.parents
+    ):
+        raise ValueError("snapshot output must be independent of its cost source")
     root.mkdir(parents=True, exist_ok=False)
     shutil.copytree(source_root, root / "audit" / "source-export")
+    if input_cost_root is not None:
+        shutil.copytree(input_cost_root, root / "audit" / "input-pair-costs")
     statistics = []
     for name, pool in pools.items():
         relative = pool["collection"]
@@ -152,6 +233,20 @@ def freeze_database_space(
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
+        if "resources" in pool:
+            cost_path = source_root / pool["resources"]
+            shutil.copyfile(cost_path, root / pool["resources"])
+            shutil.copyfile(cost_path.with_suffix(".receipt.json"),
+                            (root / pool["resources"]).with_suffix(".receipt.json"))
+        if input_cost_root is not None:
+            if "resources" in pool:
+                pool["native_cost_resources"] = pool["resources"]
+            for filename in ("requested-pair-costs.csv", "requested-costs.json"):
+                shutil.copyfile(input_cost_root / name / filename, target.parent / filename)
+            pool.update(cost_bindings[name])
+            pool["resources"] = str(Path(relative).parent / "requested-pair-costs.csv")
+            pool["cost_proof"] = str(Path(relative).parent / "requested-costs.json")
+            pool["cost_evidence"] = f"audit/input-pair-costs/{name}"
         pool["native_rows"] = pool["rows"]
         pool["unlabeled_rows"] = 0
         pool["adapted_source"] = f"audit/source-export/{relative}"
@@ -200,7 +295,13 @@ def freeze_database_space(
         "under audit/source-export and in its adapted active collection. "
         "Labeled profiles remain independent; no minimum/mean label policy "
         "or shared-TS deduplication is applied. Native phase times are preserved; "
-        "the complete core-hour cost ledger must be pinned separately for an experiment.\n",
+        "native pair CPU ledgers, when present, are pinned with the collections. "
+        "When supplied, independent all-input CPU ledgers are the primary resources; "
+        "their complete evidence is retained in audit/input-pair-costs. Native costs remain "
+        "a diagnostic view and must not be added to the all-input ledger. "
+        "Partial known sums remain lower bounds and cannot pass strict cost preparation. "
+        "Any additional costs for unlabeled inputs must also be explicitly bound before sampling; "
+        "missing costs are not zero.\n",
         encoding="utf-8",
     )
     manifest = {

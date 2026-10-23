@@ -170,23 +170,21 @@ def _finite_float(value: str, *, path: Path, row_index: int, column: str) -> flo
 def parse_materialized_cost(value: object) -> tuple[float, bool]:
     """Parse the already-materialized core-hour value without conversion.
 
-    The export contains calculation times in seconds and a derived hours
-    column.  This helper parses whichever explicitly configured cost column is
-    supplied; unit conversion belongs to the export/configuration boundary,
-    not to this generic parser.  Missing or blank values become zero and are
-    marked for the audit table.
+    Native database CPU hours already equal core-hours. Never divide by 3600
+    or multiply by core count here. Missing/invalid costs must not turn failed
+    or unlabeled attempts into free acquisitions.
     """
 
     if value is None or not str(value).strip():
-        return 0.0, True
+        raise ValueError("sampling CPU cost is missing; provide verified pair-level core-hours")
     try:
-        if not isinstance(value, (str, int, float)):
-            return 0.0, True
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise ValueError("sampling CPU cost must be numeric")
         parsed = float(value)
-    except (TypeError, ValueError):
-        return 0.0, True
+    except (TypeError, ValueError) as exc:
+        raise ValueError("sampling CPU cost must be numeric") from exc
     if not math.isfinite(parsed):
-        return 0.0, True
+        raise ValueError("sampling CPU cost must be finite")
     if parsed < 0.0:
         raise ValueError(f"sampling cost must be non-negative, got {parsed}")
     return parsed, False
@@ -357,6 +355,10 @@ def build_pair_pool(
 ) -> list[dict[str, str]]:
     """Build the complete GT pair candidate pool, retaining unlabeled pairs."""
 
+    if cost_unit != "core_hours" or "seconds" in cost_column:
+        raise ValueError("sampling costs require a pair-level CPU-hour column and cost_unit=core_hours")
+    if cost_column.endswith("_cpu_time_hours") and cost_column != "substrate_pair_total_cpu_time_hours":
+        raise ValueError("native sampling costs require substrate_pair_total_cpu_time_hours, not reaction/stage hours")
     extra_pairs = project.pairs - ground_truth.pairs
     if extra_pairs:
         sample = ", ".join(pair_id(*pair) for pair in sorted(extra_pairs, key=pair_sort_key)[:5])
@@ -372,6 +374,14 @@ def build_pair_pool(
         key = (ene_id, diene_id)
         if key in resource_by_pair:
             raise ValueError(f"{resources_path}: duplicate resource pair {pair_id(*key)}")
+        if row.get("cost_unit", "core_hours") != "core_hours":
+            raise ValueError(f"{resources_path}: resource cost_unit must be core_hours")
+        if row.get("cost_status", "available") != "available":
+            raise ValueError(f"{resources_path}: missing CPU cost for {pair_id(*key)}")
+        if cost_column == "requested_total_core_hours" and int(row.get("requested_missing_cpu_time_count", "0")):
+            raise ValueError(f"{resources_path}: incomplete CPU evidence for {pair_id(*key)}")
+        if row.get("substrate_match_status", "matched") != "matched":
+            raise ValueError(f"{resources_path}: resource lacks a unique substrate match")
         resource_by_pair[key] = row
 
     sorted_pairs = sorted(ground_truth.pairs, key=pair_sort_key)
@@ -384,7 +394,10 @@ def build_pair_pool(
     for order, pair in enumerate(sorted_pairs):
         metadata = ground_truth.pair_metadata[pair]
         resource = resource_by_pair.get(pair, {})
-        cost, missing = parse_materialized_cost(resource.get(cost_column))
+        try:
+            cost, missing = parse_materialized_cost(resource.get(cost_column))
+        except ValueError as exc:
+            raise ValueError(f"{resources_path}: {pair_id(*pair)}: {exc}") from exc
         label_count = len(project.rows_by_pair.get(pair, ()))
         pool.append(
             {
@@ -464,6 +477,8 @@ def load_experiment_spec(config_path: Path, *, repo_root: Path | None = None) ->
         ):
             raise ValueError("ground truth differs from the pinned sampling space")
         dataset = {**dataset, "ground_truth_collection": str(gt_path)}
+        if gt.get("resources") and not dataset.get("ground_truth_resources"):
+            dataset["ground_truth_resources"] = str(frozen_root / gt["resources"])
         pinned_projects = {}
         for name in PROJECTS:
             if name not in frozen["pools"]:
@@ -476,6 +491,8 @@ def load_experiment_spec(config_path: Path, *, repo_root: Path | None = None) ->
             if value.get("collection") and _resolve_path(value["collection"], base=base) != path:
                 raise ValueError(f"candidate differs from the pinned sampling space: {name}")
             pinned_projects[name] = {**value, "collection": str(path)}
+            if pool.get("resources") and not value.get("resources"):
+                pinned_projects[name]["resources"] = str(frozen_root / pool["resources"])
         project_mapping = pinned_projects
     projects: list[ProjectSpec] = []
     for name in PROJECTS:
@@ -549,7 +566,7 @@ def load_experiment_spec(config_path: Path, *, repo_root: Path | None = None) ->
         round_count=round_count,
         expected_pair_count=expected_pair_count,
         uncertainty_aggregation=uncertainty_aggregation,
-        cost_column=str(raw.get("cost_column", "ts_compute_hours_sum")),
+        cost_column=str(raw.get("cost_column", "substrate_pair_total_cpu_time_hours")),
         cost_unit=str(raw.get("cost_unit", "core_hours")),
         training_epochs=int(training.get("epochs", 300)),
         training_batch_size_paths=int(training.get("batch_size_paths", 512)),
@@ -611,7 +628,7 @@ def validate_inputs(spec: ExperimentSpec) -> dict[str, Any]:
         "cost_unit": spec.cost_unit,
         "cost_rule": (
             f"use {spec.cost_column} directly as {spec.cost_unit}; "
-            "blank/missing/non-finite values become zero"
+            "one charge per pair; missing/non-finite costs fail validation"
         ),
         "projects": project_summaries,
     }
@@ -906,7 +923,7 @@ def prepare_experiment(
         f"bohr_machine_type={effective_machine}\n"
         f"randomness_rule=trajectory seed selects only the first batch; later acquisition ties use candidate IDs; random-baseline ordering uses a fixed candidate-ID hash with fixed_seed={spec.fixed_seed}; training uses fixed_seed={spec.fixed_seed}\n"
         f"training_determinism=RxnResid seeds Python, NumPy, and PyTorch and requires deterministic PyTorch algorithms\n"
-        f"cost_rule=use {spec.cost_column} directly as {spec.cost_unit}; missing=0\n",
+        f"cost_rule=use {spec.cost_column} directly as {spec.cost_unit}; one charge per pair; missing=error\n",
         encoding="utf-8",
     )
     return {
@@ -1026,6 +1043,7 @@ def _main_freeze_database(args: argparse.Namespace) -> int:
 
     result = freeze_database_space(
         args.root, args.pin_config, snapshot_id=args.snapshot_id, output_root=args.output_root,
+        input_cost_root=args.input_cost_root,
     )
     print(json.dumps({key: value for key, value in result.items() if key != "files"}, indent=2))
     return 0
@@ -1261,6 +1279,8 @@ def main(argv: list[str] | None = None) -> int:
     freeze.add_argument("--pin-config", type=Path, required=True)
     freeze.add_argument("--snapshot-id", required=True)
     freeze.add_argument("--output-root", type=Path)
+    freeze.add_argument("--input-cost-root", type=Path,
+                        help="bind independent all-input-pair CPU ledgers and their evidence")
     freeze.set_defaults(func=_main_freeze_database)
 
     frozen = subparsers.add_parser("verify-frozen-db", help="verify a pinned sampling space offline")

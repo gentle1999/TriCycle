@@ -17,27 +17,18 @@ expected_pair_count = 1600
 # substrate pair. This matches the path-level full-space MAE objective.
 uncertainty_aggregation = "sum"
 
-# The export stores seconds and also provides this derived hours field. Use
-# hours for the cost axis; do not treat seconds as hours.
-cost_column = "ts_compute_hours_sum"
+# Required additional input-pair ledger includes unsuccessful/unlabeled attempts.
+# Values already equal core-hours. Charge each selected pair once, including
+# the initial batch; never add the native reaction-space cost table.
+# Incomplete CPU evidence fails validation; known lower bounds are not full costs.
+cost_column = "requested_total_core_hours"
 cost_unit = "core_hours"
 persist_round_predictions = true
 
+# Resolve collections and all-input CPU ledgers from the same verified snapshot.
+# Historical experiments retain their own recorded bindings.
 [dataset]
-ground_truth_collection = "runs/2026-09-17/23-25-49.009869+0800/ground-truth-export/reaction-collection.csv"
-ground_truth_resources = "runs/2026-09-17/23-25-49.009869+0800/ground-truth-export/ts-time-aggregation.csv"
-
-[projects.autode]
-collection = "runs/2026-09-19/09-34-10.627619+0800/autode-export/reaction-collection.csv"
-resources = "runs/2026-09-19/09-34-10.627619+0800/autode-export/ts-time-aggregation.csv"
-
-[projects."dpa-fined-rits-da"]
-collection = "runs/2026-09-17/21-11-16.258592+0800/dpa-fined-rits-da-export/reaction-collection.csv"
-resources = "runs/2026-09-17/21-11-16.258592+0800/dpa-fined-rits-da-export/ts-time-aggregation.csv"
-
-[projects."rits-zero-shot-da"]
-collection = "runs/2026-09-17/20-37-29.580818+0800/rits-zero-shot-da-export-preview/reaction-collection.csv"
-resources = "runs/2026-09-17/20-37-29.580818+0800/rits-zero-shot-da-export-preview/ts-time-aggregation.csv"
+frozen_space_config = "configs/frozen-sampling-space.toml"
 
 [rxnresid]
 # The verified SAR package supplies this source asset without cloning.

@@ -1,5 +1,31 @@
 # tricycle-sampling
 
+Matched sampling experiments explicitly bind the additional all-input
+`requested-pair-costs.csv` ledger, column `requested_total_core_hours`, with
+`cost_unit = "core_hours"`. It includes failed optimizations, retries and
+unlabeled attempts, deduplicated by project-scoped artifact file ID. Charge each
+selected input pair once, including initial selections. Freeze the ledger path,
+hash, project and provenance; never convert hours again or multiply by cores.
+Missing, invalid or incomplete CPU evidence fails strict preparation rather
+than becoming zero. Preserve known lower bounds and unassigned files separately.
+See [experiment cost details](../../docs/mae-intelligent-sampling.md#required-all-input-pair-cost-ledger).
+
+The loader also supports native reaction-space CPU summaries through
+`substrate_pair_total_cpu_time_hours`; new CPU-schema snapshots pin that view.
+This generic native-column fallback is not the experiment accounting policy:
+matched experiments override it with the required input-pair ledger. Do not
+add the two scopes or substitute the labeled reaction view for all attempts.
+Historical data and pins remain immutable and are not silently migrated.
+
+`freeze-db --input-cost-root <all-input-cpu-export-directory>` binds independent
+input-pair ledgers to the same frozen manifest as the reaction collections. It
+checks complete registry coverage and project/catalog/CPU-evidence hashes, retains
+all original evidence under `audit/input-pair-costs`, and selects the input ledger
+as each pool's `resources`. Native summaries remain `native_cost_resources` for
+diagnostics. Partial sums retain missing counts and do not satisfy strict cost
+preparation. Use the pinned paths with explicit `requested_total_core_hours`;
+no separate environment-variable resource override is needed.
+
 `tricycle-sampling` selects the next reaction batch from an explicit candidate pool and provides preparation, supervision, decisions, and auditing for multiround SAR sampling replay. Model training and inference use shared `tricycle-sar` interfaces; remote jobs run through an injected Bohr adapter.
 
 ## Replay entry points

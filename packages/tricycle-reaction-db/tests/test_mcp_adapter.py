@@ -29,6 +29,26 @@ from tricycle_reaction_db.mcp_adapter import _McpTransport
 
 
 class NativeThermodynamicsExportTests(unittest.TestCase):
+    def test_native_cpu_hour_receipt_keeps_values_and_uses_column_units(self) -> None:
+        with TemporaryDirectory() as directory:
+            adapter = McpReactionDatabaseAdapter(ReactionDatabaseMcpConfig(
+                endpoint_url="https://example.invalid/mcp", token="unused"
+            ))
+            content = (
+                "mapped_reaction_id,mapped_reaction_smiles,total_cpu_time_hours,substrate_pair_total_cpu_time_hours\n"
+                "r1,C=C.C=CC=C>>C1CC=CCC1,1.25,2.5\n"
+            )
+            response = {"project_id": "p", "media_type": "text/csv", "csv": content,
+                        "row_count": 1, "next_offset": 1, "has_more": False}
+            destination = Path(directory) / "native.csv"
+            with patch.object(adapter._transport, "call_tool", return_value=response):
+                receipt = adapter.export_thermodynamics_csv(ReactionFilterRequest("p"), destination)
+            self.assertEqual(destination.read_text(), content)
+            self.assertEqual(receipt["timing_unit"], "hours")
+            self.assertEqual(receipt["timing_basis"], "cpu")
+            self.assertEqual(receipt["timing_columns"]["substrate_pair_total_cpu_time_hours"],
+                             {"unit": "hours", "basis": "cpu"})
+
     def test_presence_filters_are_forwarded_on_every_page_and_recorded(self) -> None:
         with TemporaryDirectory() as directory:
             adapter = McpReactionDatabaseAdapter(ReactionDatabaseMcpConfig(

@@ -360,6 +360,12 @@ class ReactionThermodynamicsCsvAdapter(Protocol):
         has_reaction_gibbs_free_energy: bool | None = None,
     ) -> Mapping[str, object]: ...
 
+    def export_artifact_catalog(
+        self, request: ReactionFilterRequest, destination: Path,
+    ) -> Mapping[str, object]:
+        """Export all project files, without reaction or success filters."""
+        ...
+
 
 class InMemoryReactionRepository:
     """Small fake repository for contract tests; replace with a DB/API adapter later."""

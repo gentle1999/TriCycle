@@ -13,6 +13,46 @@ uv run --package tricycle-reaction-db --extra adaptation python -m tricycle_reac
 
 `export` defaults to an offline plan and reads the database through an adapter only with explicit `--live`. `adapt` verifies the native export receipt and preserves every source field and row. Neither operation depends on sampling, analysis, or tools.
 
+### Requested computation costs
+
+Current native thermodynamics exports use `reactants_cpu_time_hours`,
+`transition_state_cpu_time_hours`, `products_cpu_time_hours`, and
+`total_cpu_time_hours`, plus `substrate_pair_key`, `substrate_pair_reaction_count`,
+and the four corresponding `substrate_pair_*_cpu_time_hours` fields. These are
+CPU hours, already equivalent to core-hours; never divide by 3600 or multiply
+by allocated cores. Receipts describe units per column; historical
+`*_running_time_seconds` fields retain seconds with unspecified CPU/elapsed basis.
+
+`native_costs.py` validates repeated database pair summaries and emits
+`native-pair-cpu-times.csv` and its hash-bound receipt. It retains one summary
+per native pair key without summing reaction/profile rows or modifying labels.
+`substrate_pair_total_cpu_time_hours` is the native reaction-space cost column. Matched experiments explicitly use `requested_total_core_hours` from the additional all-input `requested-pair-costs.csv` ledger to include unsuccessful and unlabeled attempts; do not add the two views. Conflicting
+summaries or pair/key identities fail validation; missing values remain blank.
+The native pair reaction count can exceed the labeled exported reaction count.
+This ledger covers exported pairs and does not prove deduplication of files
+shared across different pairs or projects.
+
+Pool exports also snapshot `ArtifactQueryService.list_artifacts` for the entire project, without reaction, energy, or success filters. `artifact_costs.py` groups calculation outputs using the exact `Input ene: id=...` and `Input diene: id=...` file notes and deduplicates by artifact file ID. `requested-pair-costs.csv` retains pairs without successful labels. Matched reaction rows receive the same pair total; repeated profiles must not be charged repeatedly. Input notes never reassign reaction structures or labels. Unassigned/shared files remain in `unassigned-cost-files.jsonl` rather than being allocated arbitrarily.
+
+The requested-input ledger is separate provenance. Its `requested_*` CPU fields
+require independent log-derived evidence. Matched experiments explicitly bind
+this all-input ledger for actual sampling costs; it is not an automatic fallback
+for native pair totals and the two views must not be added. A zero known sum with missing evidence is not a free attempt.
+
+Database `running_time_seconds` is retained as original evidence, not assumed to be CPU time. To obtain CPU-only totals from original Gaussian logs before database timing corrections, use:
+
+```bash
+uv run --package tricycle-agent python -m tricycle_reaction_db.pools cpu-costs \
+  --config configs/database-sampling-pools.toml \
+  --source-root /absolute/path/to/original-logs --live
+```
+
+`cpu_times.py` verifies source size and SHA-256 against the project catalog, extracts `Job cpu time` including error terminations, and excludes `Elapsed time`. Each job requires a CPU footer and termination record; truncated jobs retain a known-time lower bound. Local roots are explicit, searched by filename/size with hash verification; missing local bytes use the database download adapter. MCP downloads request the complete catalogued file size, without a client-side size cap; separately configured REST credentials are optional. Server access or size errors remain explicit unavailable-source evidence. Previews never substitute for complete files. ORCA outputs without explicit aggregate CPU accounting remain `cpu-time-not-reported`; runtime multiplied by requested cores is not substituted for actual CPU use. No database values or reaction energies are rewritten.
+
+The standalone output defaults to `artifacts/datasets/<date>/<timestamp>/requested-cpu-costs/`. `--output-root` preserves an explicit destination, and `--resume` verifies the existing request, reuses complete per-file evidence, and retries incomplete/unavailable records while preserving the previous attempt journal. `--workers` controls bounded file reading (default 4, maximum 8). Without `--live`, planning reads no credentials or source logs.
+
+`requested_total_cpu_time_seconds` sums all known, verified CPU contributions, including available footers from incomplete files; `requested_total_core_hours` divides that sum by 3600 without a core multiplier. Missing CPU contributions do not suppress either total. `requested_known_cpu_time_seconds` retains the same sum, while `requested_missing_cpu_time_count` and `requested_cost_status` describe coverage independently. When all CPU contributions are missing, the sum is zero and the status remains missing; this is not a claim of zero consumption. The aggregation policy is `sum-known-cpu-times-v1`. Original database running-time totals are separate fields. Completeness covers catalogued files with unique pair notes; absent files and unassigned shared resources remain explicit coverage limits. `artifact-cpu-times.jsonl` and its receipt preserve file IDs, hashes, extraction policy, timing lines, and availability. Offline adaptation consumes these receipts when present; exports adapted without them have zero known CPU sums and explicit missing-CPU counts/status.
+
 Requests accept only model-declared fields. Batch import uses `slug` / `name` in `[project]` and `batch_id` / `root` in exactly one `[batch]`; single-record validation uses `[record]`. Export directories use `destination`. Legacy aliases, flat project fields, and `batches` input are rejected.
 
 ## Capabilities
