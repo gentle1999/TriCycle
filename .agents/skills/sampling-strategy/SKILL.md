@@ -5,6 +5,13 @@ description: "Select the next batch of reaction candidates with a registered, au
 
 # Sampling Strategies and Protocols
 
+For the independent, stateful `intelligent-v2` protocol, use
+[intelligent-sampling-v2](../intelligent-sampling-v2/SKILL.md). Its dedicated local
+CLI supports variable batch sizes, full action costs and explicit stop/pause
+outcomes. It is not a drop-in selection name for the fixed-batch replay API.
+V2 trusts reported numeric timings regardless of completeness annotations;
+existing matched-replay cost validation below remains a separate protocol.
+
 For the paired regression adaptations of Neves, Minot and Souza, and the
 Chemprop CGR/continuous-BALD and CGR/grouped-KB combinations, use
 [regression-baseline](../regression-baseline/SKILL.md). These expose their own

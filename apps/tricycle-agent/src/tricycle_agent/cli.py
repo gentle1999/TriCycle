@@ -56,6 +56,12 @@ def _parser() -> argparse.ArgumentParser:
 
     add_campaign_parser(subparsers)
 
+    from tricycle_sampling.v2.cli import arguments as v2_arguments
+
+    v2_arguments(subparsers.add_parser(
+        "intelligent-sampling-v2", help="Prepare and operate the local cost-efficiency controller",
+    ))
+
     regression = subparsers.add_parser(
         "regression-baseline", help="Plan or prepare a literature regression round for Bohr",
     )
@@ -486,6 +492,11 @@ def _resume_command(args: argparse.Namespace, catalog: CapabilityCatalog) -> int
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "intelligent-sampling-v2":
+        from tricycle_sampling.v2.cli import execute as v2_execute
+
+        _json(v2_execute(args), indent=2)
+        return 0
     if args.command == "regression-trajectory":
         from tricycle_sampling.regression_prepare import prepare_trajectory
         from tricycle_sampling.regression_trajectory import (

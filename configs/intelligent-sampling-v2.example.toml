@@ -1,0 +1,58 @@
+# Synthetic illustration only. No production dataset, milestone, split or experiment
+# is selected by this file. Replace every illustrative binding and numerical
+# assumption before preparing a real task; initialization never submits jobs.
+target_mae = 1.0
+min_efficiency = 0.0001
+objective = "cpu_primary"
+prices = {cpu_core_hours = 0.0, gpu_hours = 0.0, money = 0.0}
+price_basis = ""
+money_unit = "USD"
+# Reporting landmark only: never an early-stop budget.
+cost_milestone = {cpu_core_hours = 10000.0, gpu_hours = 100.0, money = 100.0}
+label_quality = "GT"
+target_space_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+sar_method_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+calculation_protocol_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+feature_schema_sha256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+input_cost_ledger_sha256 = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+input_cost_project_id = "synthetic-example"
+
+# Complete pair costs, including failed tasks and protocol-defined retries.
+# Observed numeric timings are trusted regardless of completeness annotations.
+prior_success_cost = {cpu_core_hours = 100.0, gpu_hours = 1.0, money = 0.0}
+prior_failure_cost = {cpu_core_hours = 120.0, gpu_hours = 1.5, money = 0.0}
+prior_success_probability = 0.8
+prior_log_cost_sd = 0.5
+shrinkage_pairs = 5.0
+length_scale = 0.3
+learning_rate = 0.3
+gain_interval_floor = 0.02
+
+batch_sizes = [1, 2, 4, 8, 16, 32, 40]
+cost_quantile = 0.95
+gain_quantile = 0.95
+max_review_batches = 8
+simulation_draws = 64
+max_decision_seconds = 30.0
+decision_fraction = 0.05
+cost_bias_ratio = 2.0
+gain_bias_tolerance = 0.2
+calibration_window = 5
+min_feedback_rounds = 3
+max_unreliable_batch = 2
+seed = 42
+
+# Monitoring size is planned from a declared cluster variance and detectable
+# effect, then checked by independent pair count. These values require evidence.
+monitor_effect_size = 0.25
+monitor_group_variance = 1.0
+monitor_alpha = 0.05
+
+[update_cost]
+mean = {cpu_core_hours = 1.0, gpu_hours = 0.1, money = 0.0}
+upper = {cpu_core_hours = 2.0, gpu_hours = 0.2, money = 0.0}
+
+[decision_cost]
+# Includes both gain estimation and optional agent calls; actual receipts split them.
+mean = {cpu_core_hours = 0.1, gpu_hours = 0.0, money = 0.01}
+upper = {cpu_core_hours = 0.2, gpu_hours = 0.0, money = 0.02}
