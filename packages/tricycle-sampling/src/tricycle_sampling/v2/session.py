@@ -250,6 +250,12 @@ def propose(run_dir: Path, evidence: dict[str, Any]) -> dict[str, Any]:
             model_ready=state["model_ready"],
             overhead_history=tuple(Cost.read(c) for c in state["update_cost_history"]),
         )
+        require(
+            len(decision["selected_ids"])
+            == len(set(decision["selected_ids"]))
+            == min(policy.batch_size, len(snapshot.candidates)),
+            "Acquisition must fill the fixed pair batch (except the final pool remainder)",
+        )
         decision["release_monitor_labels"] = len(decision["selected_ids"]) == len(
             snapshot.candidates
         ) and bool(roles["monitor_pairs"])

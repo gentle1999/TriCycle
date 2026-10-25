@@ -44,7 +44,7 @@ class SarModelTests(unittest.TestCase):
         self.assertEqual(asset.repository, "https://github.com/gentle1999/RxnResid")
         self.assertEqual(
             asset.revision,
-            "a615f4161cb612f5ad98136d4965685009c62bab",
+            "868e74fdc342df069055f2776ac46cd6a3d3ff28",
         )
         self.assertEqual(asset.config_path, "configs/rxnresid.yaml")
         self.assertEqual(asset.training_entrypoint, "train.py")

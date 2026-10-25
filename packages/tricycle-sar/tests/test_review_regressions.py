@@ -348,7 +348,7 @@ def test_acquisition_worker_rejects_missing_runtime_before_any_prediction(tmp_pa
         {
             "schema": SCHEMA,
             "model_snapshot_id": "snapshot",
-            "source_revision": "a615f4161cb612f5ad98136d4965685009c62bab",
+            "source_revision": "868e74fdc342df069055f2776ac46cd6a3d3ff28",
             "source_directory": "rxnresid",
         },
     )

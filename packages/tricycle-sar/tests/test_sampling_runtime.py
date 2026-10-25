@@ -17,7 +17,7 @@ from tricycle_sar import (
     get_backend,
     load_model_asset,
 )
-from tricycle_sar.rxnresid import freeze_route_vocabulary, route_command
+from tricycle_sar.rxnresid import write_round_config
 from tricycle_sar.sampling_runtime import PACKAGES, initialize, stage, validate_source_spec, verify
 
 
@@ -107,25 +107,50 @@ def test_staged_backend_and_feedback_import_without_workspace_or_site_packages(
     assert "prepare" in result.stdout
 
 
-def test_frozen_vocabulary_applies_identically_to_train_refit_and_prediction(
-    tmp_path: Path,
-) -> None:
-    prior = tmp_path / "prior.csv"
-    prior.write_text("G_T_activate,prod_id\n0,8\n0,2\n")
-    vocabulary = tmp_path / "routes.json"
-    freeze_route_vocabulary(prior, vocabulary)
-    assert json.loads(vocabulary.read_text())["route_id_vocabulary"] == {"2": 0, "8": 1}
+def test_native_commands_no_longer_inject_product_vocabulary(tmp_path: Path) -> None:
     backend = get_backend("rxnresid")
     source = tmp_path / "source"
-    options = {"source_directory": source, "route_vocabulary": vocabulary}
     for command in (
-        backend.training_command(fold_index=0, **options),
-        backend.refit_command(checkpoint="previous.pt", **options),
-        backend.inference_command(checkpoint="previous.pt", **options),
+        backend.training_command(fold_index=0, source_directory=source),
+        backend.refit_command(checkpoint="previous.pt", source_directory=source),
+        backend.inference_command(checkpoint="previous.pt", source_directory=source),
     ):
-        assert command[1:3] == ("-m", "tricycle_sar.rxnresid")
-        assert command[command.index("--route-vocabulary") + 1] == str(vocabulary)
-    assert route_command(("python", "predict.py")) == ("python", "predict.py")
+        assert Path(command[1]).parent == source
+        assert Path(command[1]).name in {"train.py", "predict.py"}
+        assert "--route-vocabulary" not in command
+    with pytest.raises(TypeError):
+        backend.inference_command(
+            checkpoint="previous.pt", route_vocabulary=tmp_path / "routes.json"
+        )
+
+
+def test_round_config_uses_label_independent_upstream_defaults(tmp_path: Path) -> None:
+    import yaml
+
+    from tricycle_sar.rxnresid import load_base_config
+
+    stage(tmp_path / "delivery")
+    base = load_base_config(tmp_path / "delivery/rxnresid")
+    target = tmp_path / "config.yaml"
+    write_round_config(
+        target,
+        base,
+        training_csv=tmp_path / "data.csv",
+        split_manifest=tmp_path / "split.json",
+        output_dir=tmp_path / "output",
+        epochs=300,
+        batch_size_paths=512,
+        device="auto",
+        mixed_precision="no",
+        seed=42,
+    )
+    saved = yaml.safe_load(target.read_text())
+    assert "route_id_column" not in saved["data"]
+    assert "route_id_count" not in saved["model"]
+    assert "route_embedding_dim" not in saved["model"]
+    assert saved["model"] == base["model"]
+    assert saved["training"]["epochs"] == 300
+    assert saved["training"]["batch_size_paths"] == 512
 
 
 def test_verification_rejects_staged_sar_api_drift(tmp_path: Path) -> None:
@@ -138,7 +163,9 @@ def test_verification_rejects_staged_sar_api_drift(tmp_path: Path) -> None:
 def test_sampling_delivery_only_contains_rxnresid_backend_assets(tmp_path: Path) -> None:
     record = stage(tmp_path)
     backend = get_backend("rxnresid")
-    catalog = json.loads((tmp_path / "tricycle-sar/src/tricycle_sar/backends/catalog.json").read_text())
+    catalog = json.loads(
+        (tmp_path / "tricycle-sar/src/tricycle_sar/backends/catalog.json").read_text()
+    )
     assert set(catalog["models"]) == {"rxnresid"}
     assert record["method_id"] == backend.method["method_id"]
     assert not list(tmp_path.rglob("tokenizer.json"))

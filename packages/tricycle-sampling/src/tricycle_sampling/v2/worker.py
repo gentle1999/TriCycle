@@ -27,6 +27,7 @@ def run(request_path: Path) -> None:
     request_path = request_path.resolve()
     root = request_path.parent
     request = read(request_path)
+    evaluate_gt = "evaluation.csv" in request["input_hashes"]
     for name, checksum in request["input_hashes"].items():
         require(file_sha256(root / name) == checksum, f"Worker input changed: {name}")
     verify(root, request["sar_backend"])
@@ -72,7 +73,10 @@ def run(request_path: Path) -> None:
                 write_delimited(
                     output / "candidate-predictions.csv", list(candidates[0]), candidates
                 )
-            for name in ("monitor-predictions.csv", "evaluation-predictions.csv"):
+            for name in (
+                "monitor-predictions.csv",
+                *(("evaluation-predictions.csv",) if evaluate_gt else ()),
+            ):
                 shutil.copyfile(root / ("previous-" + name), output / name)
             monitor = rows(output / "monitor-predictions.csv")
         else:
@@ -98,25 +102,26 @@ def run(request_path: Path) -> None:
                 "final_training_release": request["final_monitor_release"],
             },
         )
-        evaluation = (
-            rows(output / "evaluation-predictions.csv")
-            if request["reuse_checkpoint"]
-            else predict(
-                checkpoint,
-                root / "evaluation.csv",
-                output / "evaluation-predictions.csv",
-                request["training"],
+        if evaluate_gt:
+            evaluation = (
+                rows(output / "evaluation-predictions.csv")
+                if request["reuse_checkpoint"]
+                else predict(
+                    checkpoint,
+                    root / "evaluation.csv",
+                    output / "evaluation-predictions.csv",
+                    request["training"],
+                )
             )
-        )
-        write_json(
-            output / "evaluation.json",
-            {
-                **metrics(evaluation),
-                "quality": "GT",
-                "role": "fixed-space-evaluation-only",
-                "target_sha256": request["input_hashes"]["evaluation.csv"],
-            },
-        )
+            write_json(
+                output / "evaluation.json",
+                {
+                    **metrics(evaluation),
+                    "quality": "GT",
+                    "role": "fixed-space-evaluation-only",
+                    "target_sha256": request["input_hashes"]["evaluation.csv"],
+                },
+            )
         require(len(monitor) == len(rows(root / "monitor.csv")), "Monitor paths missing")
     finally:
         publish_training_results(work, output)

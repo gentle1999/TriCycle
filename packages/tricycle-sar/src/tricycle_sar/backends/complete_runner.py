@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import importlib.util
 import json
@@ -82,8 +83,58 @@ def verify_inputs(task_path: Path, model: str, fold: int) -> None:
             raise ValueError(f"frozen training input hash mismatch: {relative}")
 
 
-def run_rxnresid(fold: int) -> None:
+def rxnresid_hyperparameters(config: dict, values: dict) -> tuple[dict, list[str]]:
+    """Apply explicit, task-bound tuning values without changing data or execution."""
+    paths = {
+        "epochs": "training.epochs", "batch_size_paths": "training.batch_size_paths",
+        "learning_rate": "training.learning_rate",
+        "component_learning_rate": "training.component_learning_rate",
+        "weight_decay": "training.weight_decay",
+        "min_epochs": "training.early_stopping.min_epochs",
+        "patience": "training.early_stopping.patience",
+        "warmup_ratio": "training.scheduler.warmup_ratio",
+        "hidden_dim": "model.hidden_dim", "baseline_factor_rank": "model.baseline_factor_rank",
+        **{f"loss_{key}": f"loss.{key}" for key in (
+            "absolute", "baseline", "residual", "pairwise", "evidential",
+            "evidence_regularizer", "residual_center", "huber_beta",
+        )},
+    }
+    refit = {"refit_epochs": "--stage2-epochs",
+             "refit_learning_rate_factor": "--stage2-learning-rate-factor",
+             "refit_auxiliary_weight_factor": "--stage2-auxiliary-weight-factor"}
+    integers = {"epochs", "batch_size_paths", "min_epochs", "patience", "hidden_dim",
+                "baseline_factor_rank", "refit_epochs"}
+    positive = integers | {"learning_rate", "component_learning_rate", "loss_huber_beta",
+                           "refit_learning_rate_factor"}
+    if not isinstance(values, dict) or set(values) - (paths.keys() | refit.keys() | {"dropout"}):
+        raise ValueError("Unknown RxnResid tuning hyperparameter")
+    result = copy.deepcopy(config)
+    arguments = []
+    for key, value in values.items():
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or value < 0 or (key in positive and value == 0)
+                or (key in integers and type(value) is not int)
+                or (key in {"dropout", "warmup_ratio"} and value >= 1)):
+            raise ValueError(f"Invalid RxnResid hyperparameter: {key}={value!r}")
+        if key in refit:
+            arguments.extend([refit[key], str(value)])
+        elif key == "dropout":
+            for module in ("substrate_encoder", "path_encoder", "product_encoder", "mapping"):
+                result["model"][module]["dropout"] = value
+        else:
+            parts = paths[key].split(".")
+            target = result
+            for part in parts[:-1]:
+                target = target[part]
+            target[parts[-1]] = value
+    if result["training"]["early_stopping"]["min_epochs"] > result["training"]["epochs"]:
+        raise ValueError("RxnResid min_epochs exceeds selection epochs")
+    return result, arguments
+
+
+def run_rxnresid(fold: int, hyperparameters: dict | None = None) -> None:
     import torch  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
+    import yaml  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
     from rxnresid.data.dataset import ReactionGroupDataset  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
     from rxnresid.data.split import FoldAssignment, SplitManifest, dataset_group_fingerprint, dataset_record_fingerprint, save_split_manifest  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
 
@@ -102,7 +153,6 @@ def run_rxnresid(fold: int) -> None:
         reaction_column="rxn_smiles",
         include_stereo=True,
         path_id_column="path_id",
-        route_id_column="prod_id",
         baseline_reduction="mean",
         cache_dir=None,
     )
@@ -161,7 +211,12 @@ def run_rxnresid(fold: int) -> None:
     except ImportError:
         from tricycle_sar.commands import build_training_command
         from tricycle_sar.rxnresid import load_base_config, write_round_config
-    config = load_base_config(source)
+    if hyperparameters is None:
+        with (root / "configs/rxnresid-hyperparameters.toml").open("rb") as handle:
+            hyperparameters = tomllib.load(handle)
+    config, refit_arguments = rxnresid_hyperparameters(
+        load_base_config(source), hyperparameters,
+    )
     config_path = root / "configs/rxnresid-ground-truth.yaml"
     write_round_config(
         config_path,
@@ -187,12 +242,19 @@ def run_rxnresid(fold: int) -> None:
         split_manifest=str(manifest_path),
         seed=42,
     )
-    sys.argv = list(command[1:])
+    sys.argv = [*command[1:], *refit_arguments]
     try:
         runpy.run_path(str(source / "train.py"), run_name="__main__")
     except SystemExit as error:
         if error.code not in (0, None):
             raise
+    (output / "hyperparameters.json").write_text(json.dumps({
+        "requested": hyperparameters or {},
+        "effective_config": yaml.safe_load(config_path.read_text()),
+        "training_command": list(sys.argv),
+        "dataset_sha256": file_sha256(dataset_path),
+        "assignments_sha256": file_sha256(assignments_path),
+    }, indent=2) + "\n")
     native = read_rows(output / "test_predictions.csv")
     target_by_id = {row["path_id"]: (index, row) for index, row in enumerate(rows)}
     prediction_rows = []
@@ -526,7 +588,8 @@ def main() -> None:
     args = parser.parse_args()
     verify_inputs(args.task, args.model, args.fold)
     if args.model == "rxnresid":
-        run_rxnresid(args.fold)
+        task = tomllib.loads(args.task.read_text(encoding="utf-8"))
+        run_rxnresid(args.fold, task.get("rxnresid_hyperparameters"))
     elif args.model == "rxngraphormer":
         run_rxngraphormer(args.fold)
     else:

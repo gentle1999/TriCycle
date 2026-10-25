@@ -187,6 +187,10 @@ def prepare_inputs(
             if p.is_file()
         ]
     elif method["bundle_name"] == "training_bundle":
+        if model == "rxnresid":
+            task["rxnresid_hyperparameters"] = load_toml(
+                bundle / "configs/rxnresid-hyperparameters.toml"
+            )
         task.update(
             source_sha256=sha256(output / f"common/{model}.tar.gz"),
             benchmark_dataset_sha256=sha256(dataset),

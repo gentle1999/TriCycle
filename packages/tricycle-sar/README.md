@@ -148,7 +148,21 @@ The package launcher calls the shared model worker and collects scientific outpu
 | `results/status.csv` | Completion/failure, exit code, initialization retries, failure reason, and next action |
 | `worker.log` | One platform-collected runtime log |
 
-All models share environment-engine initialization. Transient pip installation, curl download, and git fetch errors allow at most three command attempts with 5- and 15-second delays. Each pip installation has a 450-second limit; initialization commands share a cumulative 1,800-second budget. Pip's own request retries remain subject to that deadline. If a mirror denies access, fails on networking, or returns an empty version list, initialization may switch to official PyPI. Missing required versions on official PyPI fail directly; explicitly configured installation sources are not replaced. Retries preserve installed dependencies and pip caches. After timeout, the command and descendants are cleaned up before retrying.
+All models share environment-engine initialization. Transient pip installation, curl download, and git fetch errors allow at most three command attempts with 5- and 15-second delays. Each pip installation has a 450-second limit; initialization commands default to a cumulative 1,800-second budget. Pip's own request retries remain subject to that deadline. If a mirror denies access, fails on networking, or returns an empty version list, initialization may switch to official PyPI. Missing required versions on official PyPI fail directly; explicitly configured installation sources are not replaced. Retries preserve installed dependencies and pip caches. After timeout, the command and descendants are cleaned up before retrying.
+
+Prepared SAR tasks may override `initialization_budget_seconds` and
+`venv_timeout_seconds` (positive integers, default 1800 and 900). The venv limit
+must not exceed the initialization budget. The shared executor forwards both
+to the initializer, limits every command to the remaining budget, and sets the
+outer initialization watchdog to the budget plus 600 seconds for startup and
+diagnostic collection. Keep the platform job duration sufficient for initialization
+and training. These scheduling controls do not change dependencies or training.
+The standalone engine exposes equivalent `--initialization-budget-seconds` and
+`--venv-timeout-seconds` flags. Attempt logs record the actual command timeout;
+environment state records both configured limits. A timed-out venv records
+`initialization_venv_timeout`; exhausted offline pip timeouts record
+`initialization_local_install_timeout`. Both require inspection and are not
+evidence of a package-index failure. Venv bootstraps pip locally through ensurepip.
 
 Dependency conflicts, hash errors, certificate errors, disk exhaustion, and code errors fail immediately. GPU environments inheriting image Torch run an actual CUDA preflight before installation. Whether successful or failed, `worker.log` records Python/Torch paths, CUDA runtime, host driver, driver API version, and loaded CUDA libraries. Failure records `failure_reason=cuda_preflight_failed` and `next_action=inspect_error`. Diagnose from image, interpreter, and dynamic-library evidence before attributing failure to a node or recommending another node based only on error text.
 
@@ -235,7 +249,7 @@ Current `predict.py` directly produces `aleatoric_variance`, `epistemic_variance
 
 Training validates that from-scratch schemes and their stage-epoch settings do not conflict. Inference requires checkpoint, input data, and output paths, with optional batch, CPU/mixed-precision, and component-ID columns.
 
-Sampling workers directly call `get_backend("rxnresid").training_command()`, `refit_command()`, and `inference_command()`. These reuse the builders and accept `source_directory` and `route_vocabulary`. [rxnresid.py](src/tricycle_sar/rxnresid.py) centralizes route-vocabulary adaptation, round data configuration, all-revealed-label splits, and checkpoint data updates; sampling callers use these APIs directly.
+Sampling workers directly call `get_backend("rxnresid").training_command()`, `refit_command()`, and `inference_command()`. These reuse the builders and accept `source_directory`. [rxnresid.py](src/tricycle_sar/rxnresid.py) centralizes round data configuration, all-revealed-label splits, and checkpoint data updates; sampling callers use these APIs directly.
 
 [sampling_runtime.py](src/tricycle_sar/sampling_runtime.py) locally delivers SAR, fixed source archives, and shared environment initialization files for sampling jobs. It reads source versions from current model assets without falling back to historical readiness records. `stage(root)` only prepares files; `verify(root)` checks bindings; workers invoke shared initialization at execution time. New jobs bind `backends/catalog.json` and `SHA256SUMS`; model profiles define image, source, and dependency versions.
 
@@ -338,3 +352,39 @@ execution records native thread-pool limits alongside member concurrency. Shared
 process, including a caller-owned multi-round trajectory, while omitted values
 retain the existing CPU/GPU limits. Scheduling overrides do not change model
 hyperparameters or dataset partitions.
+
+RxnResid uses mapped reaction structures without product-label embeddings. `prod_id`
+may remain in frozen source tables as metadata; neither training nor prediction
+requires a route vocabulary. Upstream rejects old label-dependent checkpoints.
+Model upgrades require new training and sampling trajectories from the original
+initial sets, with historical predictions and source bindings preserved.
+
+### RxnResid fixed five-fold profile and hyperparameter trials
+
+With explicit tuning authorization, `preparation.additional.prepare` accepts
+`hyperparameters` (CLI: `--hyperparameters /path/to/flat-table.toml`). The task
+records these values under `rxnresid_hyperparameters`; frozen task hashes bind
+all overrides. With no override, both batch preparation and `ModelBackend.prepare`
+use the packaged [fixed CV profile](src/tricycle_sar/assets/rxnresid-cv-hyperparameters.toml).
+The profile is integrity-checked, delivered with the worker, and recorded in each
+task. Unlisted settings retain the pinned upstream defaults. An explicit table
+replaces the profile (it is not merged); an explicit empty table selects native
+defaults for an authorized comparison. Native single-job YAML and sampling
+all-revealed training keep their separately supplied configurations.
+
+Supported numeric keys are `epochs`, `batch_size_paths`, `learning_rate`,
+`component_learning_rate`, `weight_decay`, `min_epochs`, `patience`,
+`warmup_ratio`, `hidden_dim`, `baseline_factor_rank`, and `dropout` (shared by
+substrate, path, product and mapping encoders). Loss keys are `loss_absolute`,
+`loss_baseline`, `loss_residual`, `loss_pairwise`, `loss_evidential`,
+`loss_evidence_regularizer`, `loss_residual_center`, and `loss_huber_beta`.
+Refit controls are `refit_epochs`, `refit_learning_rate_factor`, and
+`refit_auxiliary_weight_factor`. Unknown/nonfinite/invalid values fail before
+submission. Data, split, seed, source, precision, and device controls are not
+accepted through this interface.
+
+Every fold exports `hyperparameters.json` with requested and effective settings,
+training command and input hashes. Keep one configuration across five folds and
+retain all trials. A repeatedly optimized outer-fold MAE is a development score;
+it is not an untouched test estimate. Tuning does not alter existing sampling
+campaign bindings or promote new defaults automatically.

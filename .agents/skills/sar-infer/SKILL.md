@@ -15,9 +15,9 @@ uv run --package tricycle-agent tricycle-agent plan sar.infer request.toml --run
 
 Default execution plans only. With existing authorization use `--live` through the Bohr adapter. Query/download existing jobs instead of blindly resubmitting.
 
-Prediction CSV includes `aleatoric_variance`, `epistemic_variance`, `predictive_variance`, corresponding standard deviations, and 95% intervals. Validate ID coverage and checkpoint-consistent route vocabulary before handing results to sampling. `agent-authored-acquisition` uses its frozen SAR worker to generate `candidate-model-signals.csv` and quality evidence. Inference does not select or submit reaction candidates; preserve that skill's decision boundary.
+Prediction CSV includes `aleatoric_variance`, `epistemic_variance`, `predictive_variance`, corresponding standard deviations, and 95% intervals. Validate ID coverage and checkpoint-compatible native inputs before handing results to sampling. `agent-authored-acquisition` uses its frozen SAR worker to generate `candidate-model-signals.csv` and quality evidence. Inference does not select or submit reaction candidates; preserve that skill's decision boundary.
 
-Sampling reuses `get_backend("rxnresid").inference_command` with `source_directory` and `route_vocabulary`. Independent workers need the SAR package and dependencies. `tricycle_sar.sampling_runtime.stage(root)` supplies validated package/source/original environment assets and does not execute by default.
+Sampling reuses `get_backend("rxnresid").inference_command` with `source_directory`. Independent workers need the SAR package and dependencies. `tricycle_sar.sampling_runtime.stage(root)` supplies validated package/source/original environment assets and does not execute by default.
 
 ## Shared execution contract
 

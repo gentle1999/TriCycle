@@ -38,11 +38,30 @@ Callers configure project/group: `requests`, batch, smoke, and environment CLI e
 
 Read image/source revision/assets/parameters/initialization/executor from [current backends](../../../packages/tricycle-sar/src/tricycle_sar/backends/catalog.json) and referenced manifests. Do not pin these values in skills or unilaterally reinstall Torch/CUDA, upgrade dependencies, or rebuild environments after node errors. Maintain current shared code directly; routine fixes do not create historical copies/catalog versions. Explicitly reviewed changes update affected bindings and validate them; unexplained hash drift remains an error.
 
-Shared initialization retries transient install/download failures at most three attempts, with 5-second/15-second backoff, 450 seconds per pip call, and shared 1,800-second initialization budget. Reuse pip cache/successful installs. If the default mirror returns no versions, check the official index once; no versions there or other deterministic errors are not retried. GPU initialization checks actual CUDA availability first. Failure is `inspect_error`: inspect Python/Torch paths, host driver, and loaded CUDA libraries from preflight events, rather than diagnosing/replacing nodes from a message such as “driver too old.” Exhausted network retries yield `retry_job`; other failures yield `inspect_error`. Read `status.csv` fields `initialization_retries/failure_reason/next_action` and `worker.log`. A suggested action is not an already-resubmitted job. Training/inference are not rerun unconditionally.
+Shared initialization retries transient install/download failures at most three attempts, with 5-second/15-second backoff, 450 seconds per pip call, and a default shared 1,800-second initialization budget. Prepared tasks accept positive `initialization_budget_seconds` and `venv_timeout_seconds` (default 900), with the latter no greater than the former. For an authorized timeout recovery, increase these scheduling limits together as needed and check the platform duration; the outer initialization watchdog follows the budget plus 600 seconds. Preserve dependencies, models, data and splits. Inspect `initialization_venv_timeout` and `initialization_local_install_timeout` as local initialization failures, not package-index errors. Reuse pip cache/successful installs. If the default mirror returns no versions, check the official index once; no versions there or other deterministic errors are not retried. GPU initialization checks actual CUDA availability first. Failure is `inspect_error`: inspect Python/Torch paths, host driver, and loaded CUDA libraries from preflight events, rather than diagnosing/replacing nodes from a message such as “driver too old.” Exhausted network retries yield `retry_job`; other failures yield `inspect_error`. Read `status.csv` fields `initialization_retries/failure_reason/next_action` and `worker.log`. A suggested action is not an already-resubmitted job. Training/inference are not rerun unconditionally.
 
 ReactionT5 delivers fixed local weights/tokenizer/config; MolCLR strictly uses fixed pretrained weights; UAM retains its frozen from-scratch method. Stop on missing assets/hash mismatch without HF download fallback. Large assets are externalized by fixed hash.
 
-Authorized execution uses Bohr/internal adapters; prepare/check has no external effects. Query/download existing jobs; failure reruns create new runs while preserving successful/queued/running tasks. Model upgrades start new sampling trajectories without mixed checkpoints. Sampling/full-pool proxy models freeze one route vocabulary from unlabeled prior and retain it through trajectory train/refit/predict.
+Authorized execution uses Bohr/internal adapters; prepare/check has no external effects. Query/download existing jobs; failure reruns create new runs while preserving successful/queued/running tasks. Model upgrades start new sampling trajectories without mixed checkpoints. RxnResid consumes no route vocabulary or product-label embedding; product IDs may remain as source metadata.
+
+## Authorized hyperparameter tuning
+
+For explicitly authorized RxnResid tuning, `tricycle_sar.preparation.additional`
+accepts `--hyperparameters` with a flat TOML table (Python: `hyperparameters`).
+The validated values are recorded in `task_defaults.rxnresid_hyperparameters`
+and included in frozen worker task hashes. Supported controls are documented in
+the SAR README. They cannot change data, splits, seed, precision, source, or
+execution policy. Use one common configuration across all five folds, retain
+every trial, and describe repeatedly tuned outer-fold results as development
+scores. Workers retain `hyperparameters.json` with the effective configuration
+and command.
+
+New RxnResid five-fold preparation defaults to the package-owned
+[fixed CV profile](../../../packages/tricycle-sar/src/tricycle_sar/assets/rxnresid-cv-hyperparameters.toml).
+The delivered profile and explicit task values are hash-bound. An authorized
+`--hyperparameters` table replaces this profile; it does not merge with it.
+An explicit empty table requests native defaults. Keep the sampling protocol
+separate: this CV profile does not change existing trajectories or native job YAML.
 
 ## Publish results
 

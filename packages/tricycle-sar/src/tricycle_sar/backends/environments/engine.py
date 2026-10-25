@@ -193,10 +193,14 @@ def run_install_command(
     attempts: list[dict[str, Any]],
     cwd: Path | None = None,
     capture: bool = False,
+    venv_timeout_seconds: int = 900,
 ) -> str:
     """Bound retries across initialization; keep successful work and the pip cache."""
+    if type(venv_timeout_seconds) is not int or venv_timeout_seconds <= 0:
+        raise ValueError("venv_timeout_seconds must be a positive integer")
     command, command_env = list(argv), dict(env)
     pip_install = command[1:4] == ["-m", "pip", "install"]
+    venv_create = command[1:3] == ["-m", "venv"]
     transport = pip_install or command[0] == "curl" or command[:2] == ["git", "fetch"]
     began = time.monotonic()
     for attempt in range(1, INSTALL_MAX_ATTEMPTS + 1):
@@ -212,6 +216,10 @@ def run_install_command(
             "attempt": attempt,
             "status": "interrupted",
             "retry": False,
+            "timeout_seconds": min(
+                venv_timeout_seconds if venv_create else 450 if pip_install else 900,
+                remaining,
+            ),
         }
         started = time.monotonic()
         failure: Exception | None = None
@@ -223,7 +231,7 @@ def run_install_command(
                 env=command_env,
                 cwd=cwd,
                 capture=capture,
-                timeout=min(450 if pip_install else 900, remaining),
+                timeout=event["timeout_seconds"],
             )
             event.update(status="succeeded", retry=False)
             return output
@@ -260,7 +268,12 @@ def run_install_command(
             event.update(
                 status="failed",
                 retry=retry,
-                reason="transient_network" if transient else "command_failed",
+                reason=(
+                    "venv_timeout" if venv_create and isinstance(error, subprocess.TimeoutExpired)
+                    else "local_install_timeout" if pip_install and "--no-index" in command
+                    and isinstance(error, subprocess.TimeoutExpired)
+                    else "transient_network" if transient else "command_failed"
+                ),
                 delay_seconds=delay if retry else 0,
             )
         except OSError as error:
@@ -278,9 +291,11 @@ def run_install_command(
             time.sleep(event["delay_seconds"])
             continue
         raise InitializationFailure(
-            "initialization_network_exhausted"
-            if event["reason"] == "transient_network"
-            else "initialization_command_failed",
+            {
+                "transient_network": "initialization_network_exhausted",
+                "venv_timeout": "initialization_venv_timeout",
+                "local_install_timeout": "initialization_local_install_timeout",
+            }.get(event["reason"], "initialization_command_failed"),
             "retry_job" if event["reason"] == "transient_network" else "inspect_error",
             f"Initialization command failed after {attempt} attempt(s): {shlex.join(command)}",
         ) from failure
@@ -408,10 +423,24 @@ def validate_base_versions(actual: list[str], runtime: str, python_version: str)
     return actual[2]
 
 
+def initialization_limits(args: argparse.Namespace) -> tuple[int, int]:
+    budget = getattr(args, "initialization_budget_seconds", INITIALIZATION_BUDGET_SECONDS)
+    venv_timeout = getattr(args, "venv_timeout_seconds", 900)
+    for name, value in (("initialization_budget_seconds", budget),
+                        ("venv_timeout_seconds", venv_timeout)):
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+    if venv_timeout > budget:
+        raise ValueError("venv_timeout_seconds must not exceed initialization_budget_seconds")
+    return budget, venv_timeout
+
+
 def initialize(args: argparse.Namespace) -> dict[str, Any]:
+    budget, venv_timeout = initialization_limits(args)
     if args.download_assets and args.model != "reactiont5":
         raise ValueError("--download-assets only supports ReactionT5")
     plan = make_plan(args.model, args.root)
+    plan.update(initialization_budget_seconds=budget, venv_timeout_seconds=venv_timeout)
     if not args.execute:
         return {**plan, "status": "plan", "download_assets": args.download_assets}
     if platform.system() != "Linux":
@@ -454,7 +483,8 @@ def install_locked(
     env["NO_PROXY"] = env["no_proxy"] = "*"
     env.pop("PIP_NO_CACHE_DIR", None)
     env["PIP_CACHE_DIR"] = str(directory.parent / ".pip-cache")
-    deadline = time.monotonic() + INITIALIZATION_BUDGET_SECONDS
+    budget, venv_timeout = initialization_limits(args)
+    deadline = time.monotonic() + budget
     attempts: list[dict[str, Any]] = []
 
     def run(
@@ -472,6 +502,7 @@ def install_locked(
             attempts=attempts,
             cwd=cwd,
             capture=capture,
+            venv_timeout_seconds=venv_timeout,
         )
 
     state = {
@@ -480,7 +511,8 @@ def install_locked(
         "model_forward_tested": False,
         "benchmark_ready": False,
         "initialization_attempts": attempts,
-        "initialization_budget_seconds": INITIALIZATION_BUDGET_SECONDS,
+        "initialization_budget_seconds": budget,
+        "venv_timeout_seconds": venv_timeout,
     }
     write_toml(directory / "state.toml", state)
     shutil.copy2(HERE / "recipes.toml", directory / "recipes.toml")
@@ -898,6 +930,9 @@ def main() -> None:
     )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--initialization-budget-seconds", type=int,
+                        default=INITIALIZATION_BUDGET_SECONDS)
+    parser.add_argument("--venv-timeout-seconds", type=int, default=900)
     parser.add_argument("--assets-directory", type=Path)
     parser.add_argument("--wheelhouse", type=Path)
     parser.add_argument("--source-archive", type=Path)

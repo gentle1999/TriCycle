@@ -1,11 +1,13 @@
 # tricycle-sampling
 
 The opt-in `tricycle_sampling.v2` controller implements `intelligent-v2`: signed
-expected MAE improvement per complete incremental cost, dynamic batches, and
+expected MAE improvement per complete incremental cost, fixed `batch_size` (default 40), and
 revealed-only cost/gain calibration throughout a complete-pool trajectory.
-Targets and cost milestones do not stop sampling. The local lifecycle is exposed
+Every acquisition selects `min(batch_size, remaining_pairs)` input substrate pairs.
+Targets, calibration diagnostics and cost milestones do not shrink or stop sampling.
+The local lifecycle is exposed
 by `tricycle-agent intelligent-sampling-v2`; `python -m tricycle_sampling.v2.campaign`
-prepares and supervises five DPA-feedback/GT-evaluation replay seeds in one Bohr
+prepares and supervises five revealed-DPA-feedback replay seeds in one Bohr
 group, with explicit live submission. Existing fixed-batch runs remain unchanged.
 See [v2 operation and limitations](../../docs/intelligent-sampling-v2.md) and the
 [v2 skill](../../.agents/skills/intelligent-sampling-v2/SKILL.md).

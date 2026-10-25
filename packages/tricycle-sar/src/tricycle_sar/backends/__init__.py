@@ -52,7 +52,7 @@ class ModelBackend:
         )
 
     def _native_command(self, mode: str, **options: Any) -> tuple[str, ...]:
-        """Use the public SAR builders and optional frozen route vocabulary."""
+        """Use the public SAR builders with native label-independent inputs."""
         if self.name != "rxnresid":
             raise ValueError(
                 f"{self.name} predicts through its validated training/evaluation runner"
@@ -63,10 +63,8 @@ class ModelBackend:
             build_inference_command,
             build_training_command,
         )
-        from tricycle_sar.rxnresid import route_command
 
         source = options.pop("source_directory", None)
-        vocabulary = options.pop("route_vocabulary", None)
         asset = load_model_asset()
         entrypoint = asset.inference_entrypoint if mode == "infer" else asset.training_entrypoint
         options.setdefault("script", str(Path(source) / entrypoint) if source else entrypoint)
@@ -85,9 +83,7 @@ class ModelBackend:
             "infer": build_inference_command,
         }
         builder = builders[mode]
-        return route_command(
-            builder(**options), source_directory=source, route_vocabulary=vocabulary
-        )
+        return builder(**options)
 
     def training_command(self, **options: Any) -> tuple[str, ...]:
         return self._native_command("train", **options)

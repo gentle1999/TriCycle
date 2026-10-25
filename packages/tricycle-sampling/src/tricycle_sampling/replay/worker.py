@@ -36,19 +36,15 @@ def pair(row: dict[str, Any]) -> str:
 def fit(data: Path, out: Path, recipe: dict[str, Any], previous: Path | None) -> Path:
     from tricycle_sar.rxnresid import fit_all_revealed
 
-    vocabulary = baseline.ROOT / "route-id-vocabulary.json"
     return fit_all_revealed(data, out, recipe, source=baseline.ROOT / "rxnresid",
-                           previous=previous,
-                           route_vocabulary=vocabulary if vocabulary.is_file() else None)
+                           previous=previous)
 
 
 def predict(
     checkpoint: Path, data: Path, out: Path, recipe: dict[str, Any]
 ) -> list[dict[str, str]]:
-    vocabulary = baseline.ROOT / "route-id-vocabulary.json"
     command = list(get_backend("rxnresid").inference_command(
         python_executable=sys.executable, source_directory=baseline.ROOT / "rxnresid",
-        route_vocabulary=vocabulary if vocabulary.is_file() else None,
         checkpoint=str(checkpoint), data=str(data), output=str(out),
         batch_size=recipe["batch_size_paths"], component_id_columns=("ene_id", "diene_id"),
         cpu=recipe["device"] == "cpu",

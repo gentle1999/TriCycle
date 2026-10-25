@@ -35,7 +35,7 @@ frozen_space_config = "configs/frozen-sampling-space.toml"
 # An optional local checkout must be clean and match the same revision.
 source_directory = ""
 repository = "https://github.com/gentle1999/RxnResid"
-revision = "a615f4161cb612f5ad98136d4965685009c62bab"
+revision = "868e74fdc342df069055f2776ac46cd6a3d3ff28"
 
 [bohr]
 project_id = "4657140"

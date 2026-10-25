@@ -170,6 +170,8 @@ def export(baseline_sources: list[dict], sampling: Path, output: Path, *, substr
                               (sampling/'data/pools/dpa-fined-rits-da.csv', 'dpa-original-candidate-pool.csv.gz'),
                               (sampling/'data/prior/dpa-fined-rits-da/prior-structures.csv', 'dpa-prior-structures.csv.gz'),
                               (sampling/'data/prior/dpa-fined-rits-da/route-id-vocabulary.json', 'dpa-route-id-vocabulary.json.gz')):
+        if name == 'dpa-route-id-vocabulary.json.gz' and 'route-id-vocabulary.json' not in intelligent['assets_hashes']:
+            continue
         (output/'inputs'/name).write_bytes(gzip.compress(source_path.read_bytes(), mtime=0))
     with gzip.open(sampling/'decision-records.jsonl.gz', 'rt') as source, \
             gzip.open(output/'config/intelligent-decision-records.jsonl.gz', 'wt') as target:

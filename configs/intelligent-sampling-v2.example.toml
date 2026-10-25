@@ -2,6 +2,7 @@
 # is selected by this file. Replace every illustrative binding and numerical
 # assumption before preparing a real task; initialization never submits jobs.
 target_mae = 1.0
+# Reporting landmark only; never a reason to shrink or stop a batch.
 min_efficiency = 0.0001
 objective = "cpu_primary"
 prices = {cpu_core_hours = 0.0, gpu_hours = 0.0, money = 0.0}
@@ -28,7 +29,9 @@ length_scale = 0.3
 learning_rate = 0.3
 gain_interval_floor = 0.02
 
-batch_sizes = [1, 2, 4, 8, 16, 32, 40]
+# Number of new input substrate pairs per acquisition, not paths or training rows.
+# Only the last pool remainder may contain fewer pairs.
+batch_size = 40
 cost_quantile = 0.95
 gain_quantile = 0.95
 max_review_batches = 8
@@ -39,7 +42,6 @@ cost_bias_ratio = 2.0
 gain_bias_tolerance = 0.2
 calibration_window = 5
 min_feedback_rounds = 3
-max_unreliable_batch = 2
 seed = 42
 
 # Monitoring size is planned from a declared cluster variance and detectable

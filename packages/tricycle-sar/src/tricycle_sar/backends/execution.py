@@ -111,6 +111,9 @@ def initializer_command(task: dict, common: Path, prefix: Path, bundle: Path) ->
         str(prefix),
         "--execute",
     ]
+    for field in ("initialization_budget_seconds", "venv_timeout_seconds"):
+        if field in task:
+            command += ["--" + field.replace("_", "-"), str(task[field])]
     source = common / f"{model}.tar.gz"
     if source.is_file():
         command += ["--source-archive", str(source), "--source-sha256", task["source_sha256"]]
@@ -160,6 +163,14 @@ def execute(task_path: Path, common: Path, result: Path, *, initialize_only: boo
     training_timeout = task.get("training_timeout_seconds", 7200 if accelerator == "cpu" else 86400)
     if type(training_timeout) is not int or training_timeout <= 0:
         raise ValueError("training_timeout_seconds must be a positive integer")
+    initialization_budget = task.get("initialization_budget_seconds", 1800)
+    venv_timeout = task.get("venv_timeout_seconds", 900)
+    for field, value in (("initialization_budget_seconds", initialization_budget),
+                         ("venv_timeout_seconds", venv_timeout)):
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if venv_timeout > initialization_budget:
+        raise ValueError("venv_timeout_seconds must not exceed initialization_budget_seconds")
     environment = {
         **os.environ,
         "HF_HUB_OFFLINE": "1",
@@ -203,7 +214,8 @@ def execute(task_path: Path, common: Path, result: Path, *, initialize_only: boo
 
     try:
         if not (prefix / "ready").is_file():
-            stage("initialize", 2400, initializer_command(task, common, prefix, bundle))
+            stage("initialize", initialization_budget + 600,
+                  initializer_command(task, common, prefix, bundle))
             (prefix / "ready").touch()
         planned = subprocess.run(
             [

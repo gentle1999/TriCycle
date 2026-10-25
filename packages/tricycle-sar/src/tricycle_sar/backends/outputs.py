@@ -56,7 +56,7 @@ def checkpoint_files(model: str, fold_root: Path) -> list[Path]:
 
 def export_diagnostics(bundle: Path, result: Path, models: list[str], fold: int) -> None:
     names = ("training.json", "training_summary.json", "training_protocol.json", "history.json",
-             "resolved_run.json", "accelerator-runtime.json", "native-runtime.json", "train.log")
+             "resolved_run.json", "hyperparameters.json", "accelerator-runtime.json", "native-runtime.json", "train.log")
     for root in (bundle / "model-runs", bundle / "smoke-results"):
         for directory in root.rglob(f"fold_{fold}"):
             if not any(model in directory.relative_to(root).parts for model in models):

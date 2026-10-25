@@ -116,6 +116,21 @@ def test_native_preparation_includes_only_used_adapter_and_initializer(tmp_path:
     assert not (output / "provenance").exists()
 
 
+def test_rxnresid_preparation_binds_and_delivers_fixed_profile(tmp_path: Path) -> None:
+    dataset, splits, _ = inputs(tmp_path, 17)
+    original = (dataset.read_bytes(), splits.read_bytes())
+    output = tmp_path / "rxnresid"
+    backend = get_backend("rxnresid")
+    backend.prepare(dataset, splits, output, fold=0)
+    profile = resolve_input(output, "common/training_bundle/configs/rxnresid-hyperparameters.toml")
+    task = load_toml(resolve_input(output, "tasks/rxnresid-fold-0.toml"))
+    assert task["rxnresid_hyperparameters"] == load_toml(profile)
+    binding = next(entry for entry in backend.method["files"]
+                   if entry["path"].endswith("configs/rxnresid-hyperparameters.toml"))
+    assert file_sha256(profile) == binding["sha256"]
+    assert (dataset.read_bytes(), splits.read_bytes()) == original
+
+
 def test_provider_and_runtime_integrity_are_checked_before_staging(tmp_path: Path) -> None:
     definition = json.loads(CATALOG.read_text())
     definition["provider"]["sha256"] = "0" * 64

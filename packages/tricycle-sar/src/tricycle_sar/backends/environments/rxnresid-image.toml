@@ -12,7 +12,7 @@ micromamba_binary_sha256 = "9496f94a8b78c536573c93d946ec9bba74bd9ff79ee55aaa4b54
 
 [models.rxnresid]
 repository = "https://github.com/gentle1999/RxnResid.git"
-revision = "a615f4161cb612f5ad98136d4965685009c62bab"
+revision = "868e74fdc342df069055f2776ac46cd6a3d3ff28"
 mode = "base-venv"
 package = false
 requirements = []

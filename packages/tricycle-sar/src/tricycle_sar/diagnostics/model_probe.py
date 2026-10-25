@@ -18,7 +18,10 @@ def rxnresid(rows: Any) -> None:
     from rxnresid.data.collate import collate_reaction_groups  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
     from rxnresid.data.dataset import ReactionGroupDataset  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
     from rxnresid.models.build import build_model  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
+    from rxnresid.utils.reproducibility import set_deterministic_seed  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
 
+    # Match native training before testing bitwise input invariance on CUDA.
+    set_deterministic_seed(42)
     source = Path(__import__("os").environ["SAR_MODEL_SOURCE"])
     config = load_project_config(source / "configs/rxnresid.yaml")
     groups = []
@@ -31,7 +34,6 @@ def rxnresid(rows: Any) -> None:
     selected = [r for r in rows if (r["ene_id"], r["diene_id"]) in groups]
     dataset = ReactionGroupDataset(
         rows,
-        route_id_column="prod_id",
         path_id_column="path_id",
         include_stereo=True,
         cache_dir=None,
@@ -44,15 +46,43 @@ def rxnresid(rows: Any) -> None:
     )
     dataset = ReactionGroupDataset(
         selected,
-        route_id_column="prod_id",
         path_id_column="path_id",
         include_stereo=True,
         cache_dir=None,
-        route_id_vocabulary=dataset.route_id_vocabulary,
     )
     batch = collate_reaction_groups([dataset[i] for i in range(len(dataset))]).to("cuda:0")
     model, _ = build_model(config.model)
-    model.cuda().train()
+    model.cuda().eval()
+    with torch.no_grad():
+        reference = model(batch)
+        for omit in (False, True):
+            changed = [dict(row) for row in selected]
+            for index, row in enumerate(changed):
+                if omit:
+                    row.pop("prod_id", None)
+                else:
+                    row["prod_id"] = f"arbitrary-product-{index + 10000}"
+            alternate = ReactionGroupDataset(
+                changed, path_id_column="path_id", include_stereo=True, cache_dir=None
+            )
+            alternate_batch = collate_reaction_groups(
+                [alternate[i] for i in range(len(alternate))]
+            ).to("cuda:0")
+            actual = model(alternate_batch)
+            for field in (
+                "prediction",
+                "aleatoric_variance",
+                "epistemic_variance",
+                "predictive_variance",
+            ):
+                torch.testing.assert_close(
+                    getattr(actual, field), getattr(reference, field), rtol=0, atol=0
+                )
+    print(
+        "RxnResid predictions and uncertainties are invariant to replaced/absent prod_id",
+        flush=True,
+    )
+    model.train()
     output = model(batch)
     loss = (output.prediction - batch.energies).square().mean()
     loss = loss + output.predictive_variance.mean() * 1e-4

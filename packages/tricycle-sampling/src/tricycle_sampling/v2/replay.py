@@ -11,7 +11,6 @@ import csv
 import json
 import math
 import random
-import shutil
 import tempfile
 from collections import defaultdict
 from dataclasses import asdict
@@ -75,7 +74,7 @@ def costs(path: Path, project: str, selected: set[str]) -> dict[str, float]:
 def prepare(root: Path, request: dict[str, Any], policy: Policy) -> dict[str, Any]:
     """Local preparation only; preserve the reference SAR recipe and initial sets."""
     require(
-        set(request)
+        set(request) - {"evaluate_gt"}
         == {
             "reference_experiment",
             "input_cost_ledger",
@@ -86,6 +85,8 @@ def prepare(root: Path, request: dict[str, Any], policy: Policy) -> dict[str, An
         },
         "Unexpected replay preparation fields",
     )
+    evaluate_gt = request.get("evaluate_gt", True)
+    require(type(evaluate_gt) is bool, "evaluate_gt must be a boolean")
     require(not root.exists(), "Use an empty new experiment directory")
     allocation = request["resource_allocation"]
     require(
@@ -101,6 +102,8 @@ def prepare(root: Path, request: dict[str, Any], policy: Policy) -> dict[str, An
     private = resolve_tree(reference["asset_references"]["private"])
     assets = resolve_tree(reference["asset_references"]["assets"])
     for name, checksum in reference["private_hashes"].items():
+        if name == "evaluation.csv" and not evaluate_gt:
+            continue
         require(file_sha256(private / name) == checksum, "Reference private data changed")
     require(
         file_sha256(assets / "prior-structures.csv") == reference["prior_structures"]["sha256"],
@@ -124,7 +127,10 @@ def prepare(root: Path, request: dict[str, Any], policy: Policy) -> dict[str, An
             "path_count": len(data),
         }
     require(policy.feature_schema_sha256 == record_hash(FEATURE_SCHEMA), "Feature schema differs")
-    require(policy.target_space_sha256 == reference["evaluation_sha256"], "Target space differs")
+    target_space = (
+        reference["evaluation_sha256"] if evaluate_gt else reference["prior_structures"]["sha256"]
+    )
+    require(policy.target_space_sha256 == target_space, "Target space differs")
     require(policy.sar_method_sha256 == record_hash(reference["sar_backend"]), "SAR method differs")
     root.mkdir(parents=True)
     store = Path(request["asset_store"])
@@ -139,7 +145,6 @@ def prepare(root: Path, request: dict[str, Any], policy: Policy) -> dict[str, An
             ),
             "Reference Bohr resources differ from the SAR backend",
         )
-        shutil.copyfile(assets / "route-id-vocabulary.json", bundle / "route-id-vocabulary.json")
         (bundle / "sar-run.sh").write_text(worker_launcher(module="tricycle_sampling.v2.worker"))
         # Wrap the shared initializer without changing its environment or training semantics.
         (bundle / "run.sh").write_text("""#!/usr/bin/env bash
@@ -172,14 +177,14 @@ exit "$result"
             for name, path in {
                 "labels.csv": private / "project-labels.csv",
                 "prior.csv": assets / "prior-structures.csv",
-                "evaluation.csv": private / "evaluation.csv",
+                **({"evaluation.csv": private / "evaluation.csv"} if evaluate_gt else {}),
                 "costs.csv": ledger_path,
             }.items()
         },
         "data_paths": {
             "labels": str(private / "project-labels.csv"),
             "prior": str(assets / "prior-structures.csv"),
-            "evaluation": str(private / "evaluation.csv"),
+            **({"evaluation": str(private / "evaluation.csv")} if evaluate_gt else {}),
             "costs": str(ledger_path),
         },
         "sar_backend": backend,
@@ -195,7 +200,8 @@ exit "$result"
         "gpu_count": request["resource_allocation"]["gpu_count"],
         "feedback_quality": "DPA",
         "resource_coverage": "Historical chemistry CPU from the input-pair ledger; allocated CPU/GPU for SAR execution; measured local decision CPU. Historical chemistry GPU and monetary tariffs are unavailable.",
-        "gt_role": "fixed-space evaluation only; never acquisition feedback",
+        "gt_role": "optional offline evaluation only; never required for acquisition feedback",
+        "evaluate_gt": evaluate_gt,
         "monitor_design": "Uniform pair draw without replacement, seed 42 + trajectory seed, excluding the original initial set; failed monitor attempts remain paid and revealed",
         "feature_schema": FEATURE_SCHEMA,
     }
@@ -269,6 +275,8 @@ def verify(root: Path) -> dict[str, Any]:
         ("evaluation", "evaluation.csv"),
         ("costs", "costs.csv"),
     ]:
+        if key == "evaluation" and not config["evaluate_gt"]:
+            continue
         require(
             file_sha256(Path(config["data_paths"][key]))
             == config["data_files"][filename]["sha256"],
@@ -295,7 +303,9 @@ def stage_round(root: Path, state: dict[str, Any], config: dict[str, Any]) -> Pa
     candidates = [r for r in rows(Path(config["data_paths"]["prior"])) if pair(r) in remaining]
     new_labels = [r for r in all_labels if pair(r) in state["new_ids"]]
     reuse = bool(state["round"] and not new_labels and not final)
-    files = {"evaluation.csv": config["data_files"]["evaluation.csv"]}
+    files = {
+        "evaluation.csv": config["data_files"]["evaluation.csv"]
+    } if config["evaluate_gt"] else {}
     if state["round"]:
         previous = current.parent / f"round-{state['round'] - 1:04d}" / "result/checkpoint.pt"
         report = read(previous.parent / "worker-report.json")
@@ -308,7 +318,7 @@ def stage_round(root: Path, state: dict[str, Any], config: dict[str, Any]) -> Pa
             for name in (
                 "candidate-predictions.csv",
                 "monitor-predictions.csv",
-                "evaluation-predictions.csv",
+                *(("evaluation-predictions.csv",) if config["evaluate_gt"] else ()),
             ):
                 source = previous.parent / name
                 require(

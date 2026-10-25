@@ -134,7 +134,7 @@ class Policy:
     monitor_effect_size: float
     monitor_group_variance: float
     monitor_alpha: float
-    batch_sizes: tuple[int, ...] = (1, 2, 4, 8, 16, 32, 40)
+    batch_size: int = 40
     cost_quantile: float = 0.95
     gain_quantile: float = 0.95
     proposal_pool_size: int = 128
@@ -146,7 +146,6 @@ class Policy:
     gain_bias_tolerance: float = 0.2
     calibration_window: int = 5
     min_feedback_rounds: int = 3
-    max_unreliable_batch: int = 2
     seed: int = 42
 
     def __post_init__(self) -> None:
@@ -185,19 +184,12 @@ class Policy:
             "simulation_draws",
             "calibration_window",
             "min_feedback_rounds",
-            "max_unreliable_batch",
+            "batch_size",
         ):
             value = getattr(self, key)
             require(type(value) is int and value > 0, f"{key}: positive integer required")
         require(self.simulation_draws >= 16, "At least 16 joint simulations required")
         require(type(self.seed) is int, "Integer seed required")
-        require(
-            bool(self.batch_sizes)
-            and tuple(sorted(set(self.batch_sizes))) == self.batch_sizes
-            and self.batch_sizes[0] == 1
-            and all(type(v) is int and v > 0 for v in self.batch_sizes),
-            "Batch sizes must be sorted unique positive integers starting at 1",
-        )
         require(self.objective in {"cpu_primary", "priced"}, "Choose cpu_primary or priced")
         if self.objective == "priced":
             require(
@@ -243,8 +235,6 @@ class Policy:
             for k in ("cost_milestone", "prices", "prior_success_cost", "prior_failure_cost")
         }
         converted.update({k: Quote.read(raw[k]) for k in ("update_cost", "decision_cost")})
-        if "batch_sizes" in raw:
-            converted["batch_sizes"] = tuple(raw["batch_sizes"])
         return strict(cls, raw, **converted)
 
     def scalar(self, cost: Cost) -> float:

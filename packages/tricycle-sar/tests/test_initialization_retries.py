@@ -158,6 +158,85 @@ def test_total_budget_limits_command_timeouts_and_prevents_more_work(
     assert len(timeouts) == 2
 
 
+def test_slow_venv_can_finish_without_extending_other_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Clock()
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+    limits = []
+
+    def run(argv: list[str], **kwargs: Any) -> str:
+        limits.append(kwargs["timeout"])
+        elapsed = 1200 if argv[1:3] == ["-m", "venv"] else 1
+        if elapsed > kwargs["timeout"]:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        clock.now += elapsed
+        return "done"
+
+    monkeypatch.setattr(engine, "run_logged_command", run)
+    attempts: list[dict[str, Any]] = []
+    for argv in (["python", "-m", "venv", "env"],
+                 ["python", "-m", "pip", "install", "fixed-package==1.0"],
+                 ["python", "-m", "pip", "freeze"]):
+        engine.run_install_command(argv, log_path=tmp_path / "log", env={},
+                                   deadline=5400, attempts=attempts,
+                                   venv_timeout_seconds=3600)
+    assert limits == [3600, 450, 900]
+    assert attempts[0]["elapsed_seconds"] == 1200
+
+
+def test_venv_deadline_timeout_is_not_reported_as_a_network_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Clock()
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+
+    def run(argv: list[str], **kwargs: Any) -> str:
+        assert kwargs["timeout"] == 100
+        clock.now += 100
+        raise subprocess.TimeoutExpired(argv, 100)
+
+    monkeypatch.setattr(engine, "run_logged_command", run)
+    attempts: list[dict[str, Any]] = []
+    with pytest.raises(engine.InitializationFailure) as caught:
+        engine.run_install_command(["python", "-m", "venv", "env"],
+                                   log_path=tmp_path / "log", env={}, deadline=100,
+                                   attempts=attempts, venv_timeout_seconds=3600)
+    assert caught.value.reason == "initialization_venv_timeout"
+    assert len(attempts) == 1
+    assert attempts[0]["reason"] == "venv_timeout"
+
+
+def test_offline_install_timeout_is_not_reported_as_a_network_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Clock()
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+
+    def run(argv: list[str], **kwargs: Any) -> str:
+        clock.now += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(engine, "run_logged_command", run)
+    with pytest.raises(engine.InitializationFailure) as caught:
+        install(tmp_path, [], deadline=100, extra=("--no-index",))
+    assert caught.value.reason == "initialization_local_install_timeout"
+
+
+@pytest.mark.parametrize("budget,venv", [(0, 900), (True, 900), (1800, -1),
+                                       (1800, 1.5), (1800, 3600)])
+def test_initialization_limits_reject_invalid_values_before_planning(
+    monkeypatch: pytest.MonkeyPatch, budget: object, venv: object,
+) -> None:
+    def unexpected(*args: Any) -> None:
+        pytest.fail("Invalid limits must fail before reading or creating an environment")
+
+    monkeypatch.setattr(engine, "make_plan", unexpected)
+    with pytest.raises(ValueError):
+        engine.initialize(Namespace(initialization_budget_seconds=budget,
+                                    venv_timeout_seconds=venv))
+
+
 def test_training_commands_and_official_403_do_not_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

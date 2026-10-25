@@ -6,7 +6,7 @@
 
 schema = "tricycle.agent-acquisition-worker/v1"
 model_snapshot_id = "sar-checkpoint-round-0004"
-source_revision = "a615f4161cb612f5ad98136d4965685009c62bab"
+source_revision = "868e74fdc342df069055f2776ac46cd6a3d3ff28"
 source_directory = "rxnresid"
 predict_script = "predict.py"
 python_executable = "python3.12"

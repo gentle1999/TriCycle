@@ -277,6 +277,8 @@ def export(plan: Path, output: Path) -> dict:
                         rio.copyfile(source, dest)
                         sources[str(source)] = file_sha256(source)
                     for name in ('prior-structures.csv', 'route-id-vocabulary.json'):
+                        if name == 'route-id-vocabulary.json' and name not in config['assets_hashes']:
+                            continue
                         source = asset_file(config['asset_references']['assets'], name)
                         if file_sha256(source) != config['assets_hashes'][name]:
                             raise ValueError('Frozen prior changed')
@@ -457,6 +459,8 @@ def verify(root: Path) -> dict:
         if file_sha256(root / f"data/labels/{entry['space']}.csv") != config['private_hashes']['project-labels.csv']:
             raise ValueError('Training label binding differs')
         for name in ('prior-structures.csv', 'route-id-vocabulary.json'):
+            if name == 'route-id-vocabulary.json' and name not in config['assets_hashes']:
+                continue
             if file_sha256(root / 'data/prior' / entry['space'] / name) != config['assets_hashes'][name]:
                 raise ValueError('Prior binding differs')
     return {'status': 'verified', 'checkpoints': len(points), 'trajectories': len(coverage),

@@ -60,10 +60,11 @@ def extract(current: Path, config: dict[str, Any]) -> Path:
     required = {
         "checkpoint.pt",
         "monitor-predictions.csv",
-        "evaluation.json",
-        "evaluation-predictions.csv",
     }
-    if replay.read(input_file(current, "request.json"))["need_decision"]:
+    request = replay.read(input_file(current, "request.json"))
+    if "evaluation.csv" in request["input_hashes"]:
+        required.update({"evaluation.json", "evaluation-predictions.csv"})
+    if request["need_decision"]:
         required.add("candidate-predictions.csv")
     require(required <= set(report["outputs"]), "Incomplete SAR result")
     for name, checksum in report["outputs"].items():
@@ -165,7 +166,7 @@ def consume(
     write_json(result.parent / "snapshot.json", asdict(after))
     settled = status(controller)
     # This report is evaluation-only. No branch or ranking reads GT values.
-    evaluation = replay.read(result / "evaluation.json")
+    evaluation = replay.read(result / "evaluation.json") if config["evaluate_gt"] else None
     write_json(
         result.parent / "trajectory-point.json",
         {
@@ -174,7 +175,7 @@ def consume(
             "sampling_cpu_core_hours": sum(o["cost"]["cpu_core_hours"] for o in settled["history"])
             + sum(state["initial_costs"][i] for i in state["monitor_ids"]),
             "complete_cost": settled["spent"],
-            "gt_mae": evaluation["mae"],
+            **({"gt_mae": evaluation["mae"]} if evaluation is not None else {}),
             "dpa_monitor_mae": after.mae,
             "final_monitor_release": not after.candidates,
             "model_sha256": after.model_sha256,

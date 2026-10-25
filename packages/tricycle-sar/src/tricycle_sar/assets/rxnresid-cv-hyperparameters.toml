@@ -1,0 +1,9 @@
+# Fixed project profile for grouped five-fold selection/refit training.
+# Unlisted settings retain the pinned upstream configuration.
+# Sampling all-revealed training uses its separately configured protocol.
+loss_evidential = 0.1
+batch_size_paths = 128
+learning_rate = 0.0003
+component_learning_rate = 0.0006
+epochs = 1500
+patience = 250

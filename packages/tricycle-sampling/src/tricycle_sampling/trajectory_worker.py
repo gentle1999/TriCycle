@@ -220,9 +220,8 @@ _write_round_config = sar_rxnresid.write_round_config
 
 
 def _write_all_train_manifest(training_csv: Path, manifest_path: Path) -> int:
-    vocabulary = ROOT / "route-id-vocabulary.json"
     return sar_rxnresid.write_all_train_manifest(
-        training_csv, manifest_path, route_vocabulary=vocabulary if vocabulary.is_file() else None
+        training_csv, manifest_path
     )
 
 
@@ -499,11 +498,9 @@ def run_trajectory(request_path: Path) -> dict[str, object]:
 
     base_config = _load_base_config()
     python_bin = os.environ.get("TRICYCLE_PYTHON", sys.executable)
-    vocabulary = ROOT / "route-id-vocabulary.json"
     native_options = {
         "python_executable": python_bin,
         "source_directory": ROOT / "rxnresid",
-        "route_vocabulary": vocabulary if vocabulary.is_file() else None,
     }
     selected_ids: set[str] = set()
     selected_rows: list[dict[str, str]] = []

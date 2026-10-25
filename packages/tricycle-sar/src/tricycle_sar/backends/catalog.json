@@ -6,7 +6,7 @@
   },
   "integrity": {
     "path": "SHA256SUMS",
-    "sha256": "345740bc83551b7c30c8971ab3a3d84f6d656c4d4158edb0c2052520017d3467"
+    "sha256": "8bcb28abad5781bbaec000f61f6940bbb79735919807b399006248cdf4a39f30"
   },
   "experiment_defaults": {
     "models": [
@@ -437,7 +437,8 @@
         "scripts/sar_accelerator_exec.py": "accelerator_exec.py",
         "scripts/sar_complete_train_runner.py": "complete_runner.py",
         "scripts/sar_stage.py": "stage.py",
-        "scripts/sar_additional_probe.py": "../diagnostics/model_probe.py"
+        "scripts/sar_additional_probe.py": "../diagnostics/model_probe.py",
+        "configs/rxnresid-hyperparameters.toml": "../assets/rxnresid-cv-hyperparameters.toml"
       }
     },
     "uam": {

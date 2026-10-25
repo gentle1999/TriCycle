@@ -45,7 +45,7 @@ def policy(**overrides):
         monitor_effect_size=2,
         monitor_group_variance=1,
         monitor_alpha=0.05,
-        batch_sizes=(1, 2, 4),
+        batch_size=2,
         simulation_draws=32,
     )
     values.update(overrides)
@@ -143,7 +143,7 @@ def test_required_goals_prices_and_strict_oracle_boundary():
     with pytest.raises(InvalidRequestError):
         policy(min_efficiency=float("nan"))
     with pytest.raises(InvalidRequestError):
-        policy(batch_sizes=(0, 40))
+        policy(batch_size=0)
 
 
 def test_pair_cost_mixture_failure_retry_trusted_timing_and_novelty():
@@ -406,19 +406,24 @@ def test_synthetic_policy_example_is_valid_and_not_bound_to_real_data():
     assert example.monitor_min_groups > 8
 
 
-def test_full_pool_progress_despite_targets_cost_milestones_and_negative_gains(tmp_path):
-    p = policy(target_mae=10, cost_milestone=Cost(0.001, 0, 0), min_efficiency=100)
+@pytest.mark.parametrize("batch_size", [1, 2, 4, 40])
+def test_full_pool_progress_despite_targets_cost_milestones_and_negative_gains(
+    tmp_path, batch_size
+):
+    p = policy(
+        batch_size=batch_size, target_mae=10, cost_milestone=Cost(0.001, 0, 0), min_efficiency=100
+    )
     source = initial(p)
     run = tmp_path / "complete"
     initialize(run, p, source)
     current = source["snapshot"]
     seen = set()
-    for _ in range(5):
+    for _ in range((5 + batch_size - 1) // batch_size):
         action = propose(run, current)
         assert action["action"] == "sample"
         assert action["target_milestone_reached"]
         assert action["cost_milestone_reached"]
-        assert len(action["selected_ids"]) == 1
+        assert len(action["selected_ids"]) == min(batch_size, 5 - len(seen))
         assert not seen.intersection(action["selected_ids"])
         seen.update(action["selected_ids"])
         outcome = observed(action, current)
@@ -454,13 +459,13 @@ def test_miscalibration_sparse_monitor_and_no_monitor_still_select():
     for monitor in [s.monitor, s.monitor[:1], ()]:
         action = decide(p, replace(s, monitor=monitor), (), ZERO, feedback)
         assert action["action"] == "sample"
-        assert 0 < len(action["selected_ids"]) <= p.max_unreliable_batch
+        assert len(action["selected_ids"]) == p.batch_size
     action = decide(p, s, (), ZERO, feedback)
     assert action["gain"]["mean"] < 0  # signed, not clipped to justify progress
 
 
 def test_high_gain_can_beat_cheaper_candidate():
-    p = policy(length_scale=0.1, min_feedback_rounds=1, monitor_effect_size=0.1)
+    p = policy(batch_size=1, length_scale=0.1, min_feedback_rounds=1, monitor_effect_size=0.1)
     s = snapshot(p, count=2)
     s = replace(s, monitor=tuple(replace(m, features=(0.0,)) for m in s.monitor))
     history = (
@@ -475,10 +480,8 @@ def test_high_gain_can_beat_cheaper_candidate():
     )
 
 
-def test_one_failed_monitor_does_not_permanently_force_tiny_batches():
-    p = policy(
-        batch_sizes=(1, 2, 4, 8, 16, 32, 40), monitor_effect_size=0.05, monitor_group_variance=0.01
-    )
+def test_one_failed_monitor_cannot_shrink_a_fixed_batch():
+    p = policy(batch_size=4, monitor_effect_size=0.05, monitor_group_variance=0.01)
     s = snapshot(p)
     monitor = tuple(
         MonitorPath(f"m{i}", f"m{i}-0", (i / p.monitor_min_groups,), 1, 0)
@@ -497,4 +500,73 @@ def test_one_failed_monitor_does_not_permanently_force_tiny_batches():
     action = decide(p, replace(s, monitor=monitor), (), ZERO, feedback)
     assert action["calibration"]["reliable"]
     assert not action["monitor_precision_sufficient"]
-    assert action["maximum_batch_size"] > p.max_unreliable_batch
+    assert len(action["selected_ids"]) == p.batch_size
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 2.0, "40", None])
+def test_fixed_batch_requires_a_positive_integer(value):
+    with pytest.raises(InvalidRequestError, match="batch_size"):
+        policy(batch_size=value)
+
+
+def test_fixed_batch_policy_roundtrip_and_obsolete_fields_rejected():
+    raw = asdict(policy(batch_size=7))
+    assert Policy.read(json.loads(json.dumps(raw))).batch_size == 7
+    del raw["batch_size"]
+    assert Policy.read(raw).batch_size == 40
+    for name, value in [("batch_sizes", [1, 2, 40]), ("max_unreliable_batch", 2)]:
+        with pytest.raises(InvalidRequestError, match="unknown fields"):
+            Policy.read({**raw, name: value})
+
+
+@pytest.mark.parametrize("count,batch_size", [(7, 4), (5, 40), (8, 3)])
+def test_expired_search_fills_batch_and_reviews_only_full_proposals(count, batch_size):
+    p = policy(batch_size=batch_size, proposal_pool_size=1, max_decision_seconds=1e-15)
+    s = snapshot(p, count=count)
+    a = decide(p, s, (), ZERO, [])
+    b = decide(p, replace(s, candidates=tuple(reversed(s.candidates))), (), ZERO, [])
+    expected = min(batch_size, count)
+    assert a["selected_ids"] == b["selected_ids"]
+    assert len(a["selected_ids"]) == len(set(a["selected_ids"])) == expected
+    assert a["configured_batch_size"] == batch_size
+    assert a["required_batch_size"] == expected
+    assert a["decision_time_cap_reached"]
+    assert a["rank_fill_count"] == expected - 1
+    assert a["alternatives"] and all(r["reviewed"] for r in a["alternatives"])
+    assert all(len(r["ids"]) == expected for r in a["alternatives"] + a["fast_proposals"])
+
+
+def test_default_40_is_not_reduced_by_cold_start_or_target_proximity():
+    p = policy(batch_size=40, target_mae=1, max_decision_seconds=1e-15)
+    action = decide(p, snapshot(p, count=45), (), ZERO, [])
+    assert action["calibration"]["cold_start"]
+    assert action["target_milestone_reached"]
+    assert len(action["selected_ids"]) == 40
+
+
+def test_negative_marginals_are_reported_without_shrinking():
+    p = policy(batch_size=4)
+    action = decide(p, snapshot(p, monitor_prediction=1), (), ZERO, [])
+    assert len(action["selected_ids"]) == 4
+    assert action["gain"]["mean"] < 0
+    assert any(r["marginals_below_landmark"] for r in action["alternatives"])
+
+
+def test_session_rejects_underfilled_controller_action(tmp_path, monkeypatch):
+    from tricycle_sampling.v2 import session
+
+    p = policy(batch_size=4)
+    source = initial(p)
+    run = tmp_path / "underfilled"
+    initialize(run, p, source)
+    real_decide = session.decide
+
+    def underfill(*args, **kwargs):
+        decision = real_decide(*args, **kwargs)
+        decision["selected_ids"] = decision["selected_ids"][:1]
+        return decision
+
+    monkeypatch.setattr(session, "decide", underfill)
+    with pytest.raises(InvalidRequestError, match="fixed pair batch"):
+        propose(run, source["snapshot"])
+    assert status(run)["pending"] is None

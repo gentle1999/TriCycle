@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import tarfile
 from pathlib import Path
 
 from tricycle_core.asset_store import resolve_input
@@ -49,6 +50,7 @@ def prepare(
     group_name: str,
     project_id: str | None = None,
     group_config: Path | None = None,
+    hyperparameters: dict | None = None,
 ) -> Path:
     if model not in {"rxnresid", "rxngraphormer", "reactiont5"}:
         raise ValueError(f"unsupported additional model: {model}")
@@ -61,6 +63,22 @@ def prepare(
     require_benchmark_protocol(benchmark)
     archive = protocol_file(model, f"common/{model}.tar.gz")
     source_hash = digest(archive)
+    if model == "rxnresid" and hyperparameters is None:
+        hyperparameters = load_toml(protocol_file(
+            model, "common/training_bundle/configs/rxnresid-hyperparameters.toml",
+        ))
+    if hyperparameters is not None:
+        if model != "rxnresid":
+            raise ValueError("Explicit tuning hyperparameters require RxnResid")
+        import yaml
+
+        from tricycle_sar.backends.complete_runner import rxnresid_hyperparameters
+
+        with tarfile.open(archive) as source:
+            stream = source.extractfile("configs/rxnresid.yaml")
+            if stream is None:
+                raise ValueError("RxnResid source configuration missing")
+            rxnresid_hyperparameters(yaml.safe_load(stream.read()), hyperparameters)
     if model == "reactiont5":
         spec = json.loads(
             protocol_file(model, "common/training_bundle/reactiont5.json").read_text()
@@ -95,6 +113,7 @@ def prepare(
             "source_sha256": source_hash,
             "benchmark_dataset_sha256": manifest["dataset_sha256"],
             "benchmark_splits_sha256": manifest["splits_sha256"],
+            **({"rxnresid_hyperparameters": hyperparameters} if hyperparameters is not None else {}),
         },
         task_specs=[{"name": f"fold-{fold}", "fold": fold} for fold in range(5)],
         workers=5,
@@ -119,6 +138,8 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--job-group-name", required=True)
     parser.add_argument("--group-config", type=Path, required=True)
+    parser.add_argument("--hyperparameters", type=Path,
+                        help="Replace the fixed RxnResid CV profile with a flat tuning TOML")
     args = parser.parse_args()
     prepare(
         args.model,
@@ -127,6 +148,7 @@ def main() -> None:
         assets=args.assets,
         group_name=args.job_group_name,
         group_config=args.group_config,
+        hyperparameters=load_toml(args.hyperparameters) if args.hyperparameters else None,
     )
 
 

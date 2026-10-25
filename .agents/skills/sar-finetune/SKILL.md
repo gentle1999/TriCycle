@@ -9,7 +9,7 @@ Follow [SAR experiment records and archiving](../../../packages/tricycle-sar/REA
 
 `sar.finetune` is `train.py --refit --checkpoint <selection-checkpoint>`, retaining the checkpoint's config/fold/split/model settings with a new optimizer. `tricycle_sar.build_finetune_command` validates allowed parameters. Do not also pass `--config`, `--fold-index`, `--split-manifest`, `--seed`, or model/encoder overrides. Provide checkpoint, source artifact, input directory, and actual command; declare additional data as input artifacts when needed.
 
-Read `model.revision` from [model assets](../../../packages/tricycle-sar/src/tricycle_sar/assets/rxnresid-model.toml), and environment/hashes from current backend configuration. Skills do not pin versions/hashes or provide another pip/Torch/CUDA recipe. Keep source and route vocabulary consistent within a trajectory; reject mixed checkpoint versions.
+Read `model.revision` from [model assets](../../../packages/tricycle-sar/src/tricycle_sar/assets/rxnresid-model.toml), and environment/hashes from current backend configuration. Skills do not pin versions/hashes or provide another pip/Torch/CUDA recipe. Keep source and native input contracts consistent within a trajectory; reject mixed checkpoint versions.
 
 ```bash
 uv run --package tricycle-agent tricycle-agent plan sar.finetune request.toml --run-id <id>

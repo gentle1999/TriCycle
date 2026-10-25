@@ -273,8 +273,6 @@ def _prepare(config_path: Path, directory: Path | None, input_root: Path) -> Pat
             if index % 100 == 0:
                 print(f"enumerated {index + 1}/1600 pairs", flush=True)
         write_table(assets / "prior-structures.csv", routes)
-    from tricycle_sar.rxnresid import freeze_route_vocabulary
-    freeze_route_vocabulary(assets / "prior-structures.csv", assets / "route-id-vocabulary.json")
     epochs: set[int] = set()
     for initial in readiness["initial_sets"].values():
         seed = int(initial["seed"])

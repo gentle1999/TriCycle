@@ -28,7 +28,7 @@ Follow [SAR experiment records and archiving](../../../packages/tricycle-sar/REA
 3. Within existing authorization use the bound Bohr/internal executor. RxnResid submission uses injected Bohr adapter with explicit `--live`; existing job IDs go to status/download.
 4. Keep logs, checkpoints, receipts, and recovery state in `runs/`. Export formal scientific results through module interfaces, with one consolidated OOF table; exclude per-fold prediction copies, `provenance/`, raw worker inputs, and per-task logs.
 
-Refit restores model/config/fold/split without overrides. Source upgrades require new training/sampling trajectories, without mixed checkpoints. Native aleatoric/epistemic/predictive uncertainty goes to sampling only after coverage and fixed-route-vocabulary validation. Detailed workflows: [sar-train](../sar-train/SKILL.md), [sar-finetune](../sar-finetune/SKILL.md), [sar-infer](../sar-infer/SKILL.md), [sar-benchmark](../sar-benchmark/SKILL.md).
+Refit restores model/config/fold/split without overrides. Source upgrades require new training/sampling trajectories, without mixed checkpoints. Native aleatoric/epistemic/predictive uncertainty goes to sampling only after coverage and native label-independent input validation. Detailed workflows: [sar-train](../sar-train/SKILL.md), [sar-finetune](../sar-finetune/SKILL.md), [sar-infer](../sar-infer/SKILL.md), [sar-benchmark](../sar-benchmark/SKILL.md).
 
 ## Shared execution
 

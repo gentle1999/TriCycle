@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import time
 from dataclasses import asdict, replace
 from typing import Any
@@ -40,7 +39,7 @@ def decide(
     model_ready: bool = True,
     overhead_history: tuple[Cost, ...] = (),
 ) -> dict[str, Any]:
-    """Maximize estimated batch error reduction per complete incremental cost.
+    """Compare fixed-size batches by error reduction per incremental cost.
 
     Greedy proposal search is approximate. Milestones never terminate sampling.
     An execution failure must be recovered, rather than disguised as a decision.
@@ -77,6 +76,8 @@ def decide(
         "model_sha256": snapshot.model_sha256,
         "calibration": diagnostic,
         "selected_ids": [],
+        "configured_batch_size": policy.batch_size,
+        "required_batch_size": min(policy.batch_size, len(snapshot.candidates)),
         "alternatives": [],
         "monitor_mae": snapshot.mae if snapshot.monitor else None,
         "monitor_precision_sufficient": monitor_ready,
@@ -113,17 +114,7 @@ def decide(
     estimates = {p.pair_id: cost_estimate(p, history, policy) for p in snapshot.candidates}
     report["cost_estimates"] = describe_costs(estimates)
     surrogate = Lookahead(snapshot, estimates, policy, feedback) if snapshot.monitor else None
-    cap = max(policy.batch_sizes)
-    if not diagnostic["reliable"] or not snapshot.monitor:
-        cap = min(cap, policy.max_unreliable_batch)
-    elif not monitor_ready:
-        # A single failed monitor draw must not permanently force tiny batches.
-        coverage = len({p.pair_id for p in snapshot.monitor}) / policy.monitor_min_groups
-        cap = max(1, int(cap * math.sqrt(coverage)))
-    if snapshot.monitor and abs(snapshot.mae - policy.target_mae) <= policy.monitor_effect_size:
-        cap = min(cap, policy.max_unreliable_batch)
-    sizes = {n for n in policy.batch_sizes if n <= cap}
-    report["maximum_batch_size"] = max(sizes)
+    required_size = min(policy.batch_size, len(snapshot.candidates))
     by_id = {p.pair_id: p for p in snapshot.candidates}
     generated: dict[tuple[str, ...], dict[str, Any]] = {}
     cache: dict[tuple[tuple[str, ...], bool], Gain] = {}
@@ -173,58 +164,59 @@ def decide(
             "efficiency": forecast.mean / cost,
             "optimistic_efficiency": forecast.upper / cost,
             "marginal_efficiencies": marginal,
+            "marginals_below_landmark": sum(v < policy.min_efficiency for v in marginal),
             "reviewed": review,
             "crosses_cost_milestone": not (spent + quote.upper).fits(policy.cost_milestone),
             "decision_fraction_ok": policy.scalar(policy.decision_cost.upper) / cost
             <= policy.decision_fraction,
         }
 
-    # Every candidate receives a fast score. Review and greedy expansion are bounded.
+    # Singleton scores only seed proposals; only complete fixed-size batches compete.
     singles = [evaluate((identifier,), False) for identifier in sorted(by_id)]
     singles.sort(key=lambda r: (-r["efficiency"], r["ids"]))
-    generated.update({tuple(r["ids"]): r for r in singles})
-    pool = [r["ids"][0] for r in singles[: policy.proposal_pool_size]]
-    for start in singles[: min(3, policy.max_review_batches)]:
+    pool = [r["ids"][0] for r in singles[: max(required_size, policy.proposal_pool_size)]]
+    starts = singles[: min(3, policy.max_review_batches)]
+    optimistic = max(singles, key=lambda r: r["optimistic_efficiency"])
+    if optimistic not in starts and policy.max_review_batches > 1:
+        starts[-1] = optimistic
+    fallback_counts: dict[tuple[str, ...], int] = {}
+    for start in starts:
         chosen = tuple(start["ids"])
-        while (
-            len(chosen) < min(cap, len(pool))
-            and time.monotonic() - started < policy.max_decision_seconds
-        ):
+        filled = 0
+        while len(chosen) < required_size:
+            if time.monotonic() - started >= policy.max_decision_seconds:
+                # Exhausted search time changes search quality, never acquisition size.
+                tail = [identifier for identifier in pool if identifier not in chosen][
+                    : required_size - len(chosen)
+                ]
+                filled = len(tail)
+                chosen = (*chosen, *tail)
+                break
             options = []
             for identifier in pool:
                 if identifier in chosen:
                     continue
                 row = evaluate((*chosen, identifier), False)
                 marginal = row["marginal_efficiencies"][-1]
-                if marginal >= policy.min_efficiency:
-                    options.append((marginal, identifier, row))
-            if not options:
-                break
+                options.append((marginal, identifier, row))
+                if time.monotonic() - started >= policy.max_decision_seconds:
+                    break
             _, identifier, row = min(options, key=lambda v: (-v[0], v[1]))
             chosen = (*chosen, identifier)
-            if len(chosen) in sizes:
-                generated[chosen] = row
-    ranked = sorted(generated.values(), key=lambda r: (-r["efficiency"], len(r["ids"]), r["ids"]))
+        require(len(chosen) == required_size, "Fixed-size proposal was not filled")
+        generated[chosen] = evaluate(chosen, False)
+        fallback_counts[chosen] = filled
+    ranked = sorted(generated.values(), key=lambda r: (-r["efficiency"], r["ids"]))
     shortlist = ranked[: policy.max_review_batches]
-    # A calibration action is justified by potential error reduction, not cheapness.
-    optimistic = max(singles, key=lambda r: r["optimistic_efficiency"])
-    if optimistic not in shortlist and policy.max_review_batches > 1:
-        shortlist[-1] = optimistic
     reviewed: list[dict[str, Any]] = []
     for row in shortlist:
         # Always review at least one batch; the cap bounds optional additional work.
         if reviewed and time.monotonic() - started >= policy.max_decision_seconds:
             break
-        reviewed.append(evaluate(tuple(row["ids"]), True))
-    eligible = [
-        r
-        for r in reviewed
-        if len(r["ids"]) == 1 or all(v >= policy.min_efficiency for v in r["marginal_efficiencies"])
-    ]
-    if not eligible:
-        eligible = [evaluate((ranked[0]["ids"][0],), True)]
-        reviewed.extend(eligible)
-    winner = min(eligible, key=lambda r: (-r["efficiency"], len(r["ids"]), r["ids"]))
+        assessed = evaluate(tuple(row["ids"]), True)
+        assessed["rank_fill_count"] = fallback_counts[tuple(row["ids"])]
+        reviewed.append(assessed)
+    winner = min(reviewed, key=lambda r: (-r["efficiency"], r["ids"]))
     # Retain signed predictions even late in a full-pool trajectory; never invent a gain.
     report["alternatives"] = reviewed
     report["fast_proposals"] = ranked[: policy.max_review_batches]
@@ -232,8 +224,9 @@ def decide(
     report["decision_time_cap_reached"] = time.monotonic() - started >= policy.max_decision_seconds
     return finish(
         "sample",
-        "Highest reviewed expected error reduction per complete incremental cost; continue until pool exhaustion, including when predicted gains are low or negative.",
+        "Highest reviewed expected error reduction per complete incremental cost among fixed-size proposals; only the final pool remainder may be smaller. Low or negative gains do not shrink or stop acquisition.",
         selected_ids=winner["ids"],
+        rank_fill_count=winner["rank_fill_count"],
         quote=winner["quote"],
         gain=winner["gain"],
         efficiency=winner["efficiency"],

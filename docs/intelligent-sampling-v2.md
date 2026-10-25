@@ -4,7 +4,7 @@
 and lower cost to reach equal error. Every eligible pair is eventually attempted.
 Target MAE, cost milestones and minimum marginal efficiency never terminate or
 pause a scientifically valid trajectory. The controller changes acquisition
-order, batch size and thus model-update frequency. It does not claim that ordering
+order within a fixed pair batch size. It does not claim that ordering
 alone reduces the final chemistry cost when the same complete pool is attempted.
 
 ## Ownership and entry points
@@ -37,20 +37,37 @@ pause or evidence that sampling has completed.
 
 ## Objective and batch selection
 
-For each proposed batch, compare signed expected path-weighted MAE reduction
-with its complete incremental cost. The controller scores all singletons, builds
-greedy batches from a bounded high-value candidate pool, then simulates the best
-few batch proposals. Available sizes include 1, 2, 4, 8, 16, 32 and 40. Redundant
-candidates receive diminishing influence. Every appended candidate must pass a
-marginal efficiency check; a large batch cannot hide low-value tail additions.
+The single cardinality hyperparameter is `batch_size`: a positive integer, default
+40, frozen for the trajectory. It counts newly attempted **input substrate pairs**,
+not reaction paths, successful labels or training minibatches. At each acquisition,
+the required size is `min(batch_size, remaining_candidates)`. Only pool exhaustion
+permits a smaller last batch. Failed calculations still occupy their selected slots
+and incur cost; they do not trigger extra hidden acquisitions within that round.
 
-Calibration uncertainty and proximity to an accuracy milestone reduce the maximum
-batch size. Poor calibration, low or negative predicted gains, passed milestones,
-and decision-time limits do not produce a no-op: select the highest-efficiency
-reviewed admissible batch and collect new evidence. Signed negative forecasts are
-retained. There is no switch to cheapest-first completion. Optional search is
-bounded; a fast score for every candidate and at least one review are mandatory.
-The elapsed-time target therefore bounds optional work, not a hard CPU deadline.
+For candidate batches of that required size, compare signed expected path-weighted
+MAE reduction divided by complete incremental cost. Singleton scores rank possible
+starting points; singletons do not compete with full batches. Build proposals by
+conditional marginal gain per marginal pair cost, accounting for redundancy, then
+jointly simulate the best few full proposals and select the highest batch efficiency.
+The proposal pool contains at least the required number of candidates, even if
+`proposal_pool_size` is smaller. Marginal gains remain signed. Low or negative
+marginals are recorded, but cannot leave a batch underfilled. `min_efficiency` is
+a reporting landmark only.
+
+Calibration uncertainty, insufficient monitoring precision and proximity to an
+accuracy milestone affect diagnostics and gain estimates, never cardinality. If
+the optional search reaches `max_decision_seconds`, fill all remaining batch slots
+using the already computed singleton efficiency ranking, without duplicates; report
+`rank_fill_count` and the time-limit diagnostic. Review at least one complete batch.
+The elapsed-time target bounds optional search, not mandatory scoring/review or a
+hard CPU deadline. No fallback switches to a one-pair action or cheapest-first order.
+
+Every decision records `configured_batch_size`, `required_batch_size`, selected
+IDs, complete cost quote, gain interval, marginal-efficiency diagnostics, reviewed
+full alternatives and any rank-based fill. The local lifecycle verifies fixed
+cardinality before persisting an action. Each settled batch causes the usual one
+SAR update (or the established no-label reuse), followed by the next decision;
+there is no per-pair model update inside a batch.
 
 The gain estimator is a structural residual-correction surrogate, not an actual
 hypothetical SAR refit. It combines frozen monitor residuals, model epistemic and
@@ -104,7 +121,13 @@ ledger's reported CPU time. Platform queuing is not counted as occupied compute.
 time and monetary tariffs are unavailable in this CPU-ledger experiment; GPU
 receipts cover SAR execution only. This is not a measured all-resource total.
 
-## Monitoring and GT isolation
+## Revealed-only feedback and optional offline evaluation
+
+The feedback boundary is acquisition chronology, not label provenance: only
+completed, paid and revealed calculations may supply labels, residuals, success
+outcomes or actual costs to decision feedback. Unexplored candidates supply only
+prospectively available structures and model predictions. DPA is the current
+calculation-label source; no GT oracle is required for real acquisition.
 
 The generic local contract requires disjoint sampling, monitoring and final-test
 pair roles. Frozen monitoring targets, paths and structural features cannot change;
@@ -115,14 +138,26 @@ The configured historical DPA experiment uses **DPA development feedback and
 isolated GT evaluation**. The GT dataset remains the original full fixed reaction
 space; it can overlap training or monitoring substrates at a different label
 quality. It is not an unseen-substrate holdout. GT labels, errors and metrics never
-enter acquisition, calibration, cost fitting or batch-size decisions. GT metrics
+enter acquisition, calibration or cost fitting. GT metrics
 are written only to evaluation outputs and trajectory points.
+
+Historical replay preparation accepts `evaluate_gt` (boolean, default `true`
+for the established evaluated replay). With `evaluate_gt = false`, preparation
+does not read, hash, copy or stage the reference evaluation table. Bind
+`target_space_sha256` to the reference prior-structure table hash in that mode.
+Workers, collection, checkpoint reuse and continuation require no evaluation
+files; trajectory points omit `gt_mae` rather than inventing a score. This remains
+a historical oracle replay, not a new live chemistry execution adapter.
 
 Monitoring pairs are drawn uniformly using seed `42 + trajectory_seed`, excluding
 the original 40 initial pairs, before reading outcomes or costs. The planned count
 is derived from the policy's monitor variance/effect-size assumptions. Those are
 planning assumptions, not validated statistical guarantees. Failed monitor attempts
 remain paid and revealed; available monitoring precision is reported. Successful
+monitor pairs are therefore part of the already explored space before feedback;
+they are not free labels from unselected candidates. This existing additional
+initial acquisition remains explicitly charged and distinct from the reference
+initial training set. Successful
 monitor labels remain outside SAR training until the last pool update, when they
 are released for the final model. No further acquisition uses that final in-sample
 monitor error. There is no confirmation panel or target-attainment hypothesis test.
@@ -134,6 +169,14 @@ reference experiment. Every selected pair is paid even when it yields no labels.
 A batch without labels reuses the checkpoint, except the final update that releases
 monitor labels. Initial model and monitoring costs are included from the first
 trajectory point, making this extra information visible in comparisons.
+
+For `R` eligible sampling pairs remaining after initialization and the separately
+paid monitoring draw, there are `ceil(R / batch_size)` acquisition rounds. Including
+the initial model, there are `1 + ceil(R / batch_size)` trajectory checkpoints.
+Monitoring acquisition and release retain their existing protocol; `batch_size`
+does not change the reference initial set, monitoring draw or SAR training batch size.
+Consequently, a fixed 40-pair acquisition does not imply exactly 40 checkpoints
+when a separate monitoring set has already been acquired.
 
 ## Replay preparation and operation
 
@@ -166,6 +209,11 @@ can keep the authorized campaign advancing. Bohr rescheduling follows the frozen
 adapter policy. Ambiguous submission outcomes are reconciled before any retry;
 partial failed-worker artifacts are preserved. Changing frozen data, source,
 method or policy bindings requires a new experiment, not rewritten hashes.
+The fixed-batch policy replaces `batch_sizes` and `max_unreliable_batch`; old
+fields are rejected, not silently reinterpreted. Previously executed dynamic-batch
+runs remain immutable historical evidence and cannot resume under the new policy.
+Prepare a new run for fixed-batch execution; do not append its results to an old
+trajectory or restart an old supervisor after changing source bindings.
 
 ## Evaluation
 
@@ -174,8 +222,11 @@ area under the MAE–cost curve over the common observed cost interval. Use the
 actual deployed model's MAE, including regressions, rather than silently replacing
 it with an oracle best-so-far envelope. Do not extrapolate incomplete trajectories.
 Report monitor-acquisition costs and CPU/GPU/decision overhead separately alongside
-the main cost axis. Fixed-batch comparisons isolate acquisition ordering; full
-trajectory comparisons include dynamic batching and update overhead.
+the main cost axis. To isolate acquisition ordering, match batch size, initial
+sets, feedback access, proxy labels, SAR model and update protocol. Comparisons
+with different proxy/model bindings measure the combined method. Previously
+executed dynamic-batch trajectories are a separate protocol, not additional seeds
+of this fixed-batch method.
 
 Expected error reduction is motivated by
 [Roy and McCallum](https://groups.csail.mit.edu/rrg/papers/icml01.pdf), but this

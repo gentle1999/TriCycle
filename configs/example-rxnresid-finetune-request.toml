@@ -19,6 +19,6 @@ output_artifacts = [
 task = "finetune"
 upstream_protocol = "refit"
 source_repository = "https://github.com/gentle1999/RxnResid"
-source_revision = "a615f4161cb612f5ad98136d4965685009c62bab"
+source_revision = "868e74fdc342df069055f2776ac46cd6a3d3ff28"
 source_manifest = "packages/tricycle-sar/src/tricycle_sar/assets/rxnresid-model.toml"
 checkpoint_path = "runs/fold-00/checkpoint.pt"

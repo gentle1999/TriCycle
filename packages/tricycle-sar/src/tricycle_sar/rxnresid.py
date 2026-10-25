@@ -1,4 +1,4 @@
-"""Shared native RxnResid data, checkpoint and route-vocabulary adapters.
+"""Shared native RxnResid data and checkpoint adapters.
 
 The caller supplies its task's data/splits and training budget. Model architecture,
 losses and optimizer defaults remain those of the pinned upstream source.
@@ -6,81 +6,11 @@ losses and optimizer defaults remain those of the pinned upstream source.
 
 from __future__ import annotations
 
-import argparse
 import copy
-import csv
-import functools
-import json
-import runpy
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-
-try:
-    from sar_runtime.io import file_sha256 as core_file_sha256  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
-except ImportError:
-    from tricycle_core.io import file_sha256 as core_file_sha256
-
-
-def load_route_vocabulary(path: Path) -> dict[str, int]:
-    vocabulary = json.loads(path.read_text())["route_id_vocabulary"]
-    if not isinstance(vocabulary, dict) or not vocabulary:
-        raise ValueError("route vocabulary must be a nonempty mapping")
-    if any(not isinstance(k, str) or type(v) is not int for k, v in vocabulary.items()):
-        raise ValueError("route labels must be strings and indices must be integers")
-    if sorted(vocabulary.values()) != list(range(len(vocabulary))):
-        raise ValueError("route vocabulary indices must be unique and contiguous")
-    return vocabulary
-
-
-def freeze_route_vocabulary(prior: Path, output: Path) -> None:
-    with prior.open(newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    if not rows or any(float(row["G_T_activate"]) != 0 for row in rows):
-        raise ValueError("route vocabulary requires nonempty label-free structures")
-    labels = sorted({str(row["prod_id"]).strip() for row in rows})
-    if not all(labels):
-        raise ValueError("empty structural route label")
-    output.write_text(
-        json.dumps(
-            {
-                "schema": "tricycle.rxnresid-route-vocabulary/v1",
-                "policy": "frozen from label-free prior structures before training",
-                "source_sha256": core_file_sha256(prior),
-                "route_id_vocabulary": {label: index for index, label in enumerate(labels)},
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-
-
-def run_native(source: Path, entrypoint: str, vocabulary_path: Path, argv: list[str]) -> None:
-    vocabulary = load_route_vocabulary(vocabulary_path)
-    sys.path[:0] = [str(source / "src"), str(source)]
-    from rxnresid.data.dataset import ReactionGroupDataset  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
-
-    original = ReactionGroupDataset.__init__
-
-    @functools.wraps(original)
-    def with_vocabulary(self: Any, *args: Any, **kwargs: Any) -> None:
-        provided = kwargs.get("route_id_vocabulary")
-        if provided is not None and provided != vocabulary:
-            raise ValueError(
-                "checkpoint route vocabulary differs from frozen structural vocabulary"
-            )
-        kwargs["route_id_vocabulary"] = vocabulary
-        original(self, *args, **kwargs)
-
-    saved_argv = sys.argv
-    ReactionGroupDataset.__init__ = with_vocabulary
-    try:
-        sys.argv = [str(source / entrypoint), *argv]
-        runpy.run_path(str(source / entrypoint), run_name="__main__")
-    finally:
-        ReactionGroupDataset.__init__ = original
-        sys.argv = saved_argv
 
 
 def load_base_config(source_directory: Path) -> dict[str, Any]:
@@ -127,7 +57,6 @@ def write_round_config(
     data["include_stereo"] = True
     data["baseline_reduction"] = "mean"
     data["component_id_columns"] = ["ene_id", "diene_id"]
-    data["route_id_column"] = "prod_id"
     training["epochs"] = epochs
     training["batch_size_paths"] = batch_size_paths
     training["device"] = device
@@ -137,25 +66,24 @@ def write_round_config(
     path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
 
-def write_all_train_manifest(
-    training_csv: Path, manifest_path: Path, *, route_vocabulary: Path | None = None
-) -> int:
+def write_all_train_manifest(training_csv: Path, manifest_path: Path) -> int:
     from rxnresid.data.dataset import ReactionGroupDataset  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
-    from rxnresid.data.split import FoldAssignment, SplitManifest, dataset_group_fingerprint, dataset_record_fingerprint, save_split_manifest  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
+    from rxnresid.data.split import (
+        FoldAssignment,
+        SplitManifest,
+        dataset_group_fingerprint,
+        dataset_record_fingerprint,
+        save_split_manifest,
+    )  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
 
-    vocabulary_kwargs = {}
-    if route_vocabulary is not None:
-        vocabulary_kwargs["route_id_vocabulary"] = load_route_vocabulary(route_vocabulary)
     dataset = ReactionGroupDataset(
         training_csv,
         target_column="G_T_activate",
         reaction_column="rxn_smiles",
         path_id_column="path_id",
         include_stereo=True,
-        route_id_column="prod_id",
         baseline_reduction="mean",
         cache_dir=None,
-        **vocabulary_kwargs,
     )
     manifest = SplitManifest(
         schema_version=1,
@@ -222,45 +150,6 @@ def prepare_refit_checkpoint(
     torch.save(checkpoint, refit_checkpoint)
 
 
-def route_command(
-    command: Sequence[str],
-    *,
-    source_directory: Path | None = None,
-    route_vocabulary: Path | None = None,
-) -> tuple[str, ...]:
-    """Apply the same frozen vocabulary to native train/refit/predict invocations."""
-    command = tuple(command)
-    if route_vocabulary is None:
-        return command
-    load_route_vocabulary(route_vocabulary)
-    if source_directory is None or Path(command[1]).name not in {"train.py", "predict.py"}:
-        raise ValueError("route vocabulary requires a native RxnResid source and entrypoint")
-    return (
-        command[0],
-        "-m",
-        "tricycle_sar.rxnresid",
-        "--source-directory",
-        str(source_directory),
-        "--entrypoint",
-        Path(command[1]).name,
-        "--route-vocabulary",
-        str(route_vocabulary),
-        "--",
-        *command[2:],
-    )
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-directory", type=Path, required=True)
-    parser.add_argument("--entrypoint", choices=("train.py", "predict.py"), required=True)
-    parser.add_argument("--route-vocabulary", type=Path, required=True)
-    parser.add_argument("native_args", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
-    native = args.native_args[1:] if args.native_args[:1] == ["--"] else args.native_args
-    run_native(args.source_directory.resolve(), args.entrypoint, args.route_vocabulary, native)
-
-
 def fit_all_revealed(
     data: Path,
     out: Path,
@@ -268,7 +157,6 @@ def fit_all_revealed(
     *,
     source: Path,
     previous: Path | None = None,
-    route_vocabulary: Path | None = None,
 ) -> Path:
     """Train/refit cumulative native labels with the shared backend and config contract."""
     import subprocess
@@ -277,7 +165,7 @@ def fit_all_revealed(
 
     out.mkdir(parents=True, exist_ok=True)
     split = out / "split.json"
-    write_all_train_manifest(data, split, route_vocabulary=route_vocabulary)
+    write_all_train_manifest(data, split)
     config = out / "config.yaml"
     write_round_config(
         config,
@@ -295,7 +183,6 @@ def fit_all_revealed(
     options = {
         "python_executable": sys.executable,
         "source_directory": source,
-        "route_vocabulary": route_vocabulary,
         "output": str(out / "model"),
         "epochs": recipe["epochs"],
         "batch_size": recipe["batch_size_paths"],
@@ -322,7 +209,3 @@ def fit_all_revealed(
     if not checkpoint.is_file():
         raise ValueError("SAR training produced no checkpoint")
     return checkpoint
-
-
-if __name__ == "__main__":
-    main()

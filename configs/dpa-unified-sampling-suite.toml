@@ -24,7 +24,7 @@ sha256 = "1b0dc551589f939dda9b353de74f38612f429e01cc998c86ec5fd1e77ed35fa8"
 
 [rxnresid]
 # Source is supplied by the verified SAR package asset.
-revision = "a615f4161cb612f5ad98136d4965685009c62bab"
+revision = "868e74fdc342df069055f2776ac46cd6a3d3ff28"
 
 [bohr]
 project_id = "4657140"

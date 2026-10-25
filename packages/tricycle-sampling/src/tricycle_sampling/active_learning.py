@@ -812,11 +812,8 @@ def prepare_experiment(
         if spec.bohr_image != sar_backend["environment"]["image"] or effective_machine != sar_backend["environment"]["machine_type"]:
             raise ValueError("sampling executor differs from shared SAR backend")
         source_manifest["sar_backend"] = sar_backend
-        from tricycle_sar.rxnresid import freeze_route_vocabulary
-
         prior = project_root / "prior-structures.csv"
         _write_csv(prior, list(NATIVE_COLUMNS), [{**row, "G_T_activate": 0} for row in ground_truth.native_rows])
-        freeze_route_vocabulary(prior, project_root / "route-id-vocabulary.json")
         _write_native_collection(project_root / "common" / "ground-truth.csv", ground_truth)
         _write_native_collection(project_root / "common" / "project-labels.csv", normalized_project)
         _write_csv(
