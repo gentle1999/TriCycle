@@ -114,7 +114,7 @@ def molecular_features(smiles: str, screener) -> dict:
     site_reasons = [diene_site_reason(matching, path)
                     for path in matching.GetSubstructMatches(screener.diene)]
     flags['constrained_endocyclic_exocyclic_diene_site_present'] = any(
-        reason != 'accepted' for reason in site_reasons)
+        reason == 'constrained_endocyclic_exocyclic_diene' for reason in site_reasons)
     flags['accepted_diene_site_present'] = 'accepted' in site_reasons
     flags['supported_ene_center_present'] = (matching.HasSubstructMatch(screener.ene)
                                               or matching.HasSubstructMatch(screener.alkyne))

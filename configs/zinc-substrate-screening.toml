@@ -5,6 +5,8 @@ reference_notebook = "http://nas.asymcatml.net:13000/tmj/TriCycleAgent-MoleculeB
 # Omit max_records for the complete source space. A limit marks output partial.
 # Output defaults to the task run directory, under screening/.
 [rules]
-version = "da-substrates-v3"
+version = "da-substrates-v5"
 allowed_elements = ["C", "H", "O", "N", "F", "Cl", "S", "P"]
 max_alkyl_carbons = 2
+max_ene_sites = 2
+max_diene_sites = 2

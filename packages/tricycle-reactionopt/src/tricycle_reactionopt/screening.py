@@ -23,6 +23,7 @@ class SubstrateScreeningRequest:
     output_dir: str | None = None
     input_glob: str = "*/*.smi"
     max_records: int | None = None
+    workers: int = 1
     rules: ScreeningRules = field(default_factory=ScreeningRules)
     reference_notebook: str = ""
 
@@ -46,6 +47,10 @@ class SubstrateScreeningRequest:
             raise InvalidRequestError("max_records must be a positive integer or omitted")
         if not isinstance(self.rules, ScreeningRules):
             raise InvalidRequestError("rules must be ScreeningRules")
+        if type(self.workers) is not int or not 1 <= self.workers <= 64:
+            raise InvalidRequestError("workers must be an integer from 1 to 64")
+        if self.workers > 1 and self.max_records is not None:
+            raise InvalidRequestError("max_records requires workers=1")
         if not isinstance(self.reference_notebook, str):
             raise InvalidRequestError("reference_notebook must be a string")
 
@@ -56,6 +61,7 @@ class SubstrateScreeningRequest:
             "output_dir",
             "input_glob",
             "max_records",
+            "workers",
             "rules",
             "reference_notebook",
         }
@@ -74,6 +80,7 @@ class SubstrateScreeningRequest:
             "source_dir": self.source_dir,
             "input_glob": self.input_glob,
             "rules": self.rules.to_dict(),
+            "workers": self.workers,
             "reference_notebook": self.reference_notebook,
         }
         for name in ("output_dir", "max_records"):
@@ -91,6 +98,20 @@ def _sha256(path: Path) -> str:
 
 
 def screen_substrates(
+    request: SubstrateScreeningRequest,
+    *,
+    workdir: Path,
+    output_dir: Path,
+) -> dict[str, Any]:
+    """Dispatch strict screening with deterministic source-file ordering."""
+    if request.workers > 1:
+        from .screening_parallel import screen_parallel
+
+        return screen_parallel(request, workdir=workdir, output_dir=output_dir)
+    return _screen_substrates_serial(request, workdir=workdir, output_dir=output_dir)
+
+
+def _screen_substrates_serial(
     request: SubstrateScreeningRequest,
     *,
     workdir: Path,
@@ -146,6 +167,8 @@ def screen_substrates(
         "structure_id",
         "source_file",
         "source_line",
+        "ene_site_count",
+        "diene_site_count",
     ]
     total = 0
     limited = False
@@ -205,6 +228,8 @@ def screen_substrates(
                             ).hexdigest(),
                             "source_file": relative,
                             "source_line": line_number,
+                            "ene_site_count": decision.ene_site_count,
+                            "diene_site_count": decision.diene_site_count,
                         }
                         for role in ("ene", "diene"):
                             reason = getattr(decision, f"{role}_reason")

@@ -23,7 +23,7 @@ def test_aromatic_kekule_and_approved_ring_cores_remain_visible():
     benzene = molecular_features('c1ccccc1', screener)
     cyclopentadiene = molecular_features('C1C=CC=C1', screener)
     assert benzene['ene_requires_aromatic_kekule']
-    assert benzene['screening_ene_first_reason'] == 'accepted'
+    assert benzene['screening_ene_first_reason'] == 'no_reactive_substructure'
     assert not benzene['terminal_CC']
     assert cyclopentadiene['cyclopentadiene']
     assert cyclopentadiene['screening_diene_first_reason'] == 'accepted'

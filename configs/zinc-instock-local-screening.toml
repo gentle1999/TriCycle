@@ -1,0 +1,11 @@
+source_dir = "artifacts/datasets/zinc-instock/2026-10-25/source"
+input_glob = "*/*.smi"
+workers = 16
+reference_notebook = "http://nas.asymcatml.net:13000/tmj/TriCycleAgent-MoleculeBase/src/commit/b190f007aa757d9f3445bb22825a90e6cf67ce13/notebooks/screen.ipynb"
+
+[rules]
+version = "da-substrates-v5"
+allowed_elements = ["C", "H", "O", "N", "F", "Cl", "S", "P"]
+max_alkyl_carbons = 2
+max_ene_sites = 2
+max_diene_sites = 2

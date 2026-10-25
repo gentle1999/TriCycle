@@ -9,3 +9,15 @@ package = false
 
 [tool.uv.workspace]
 members = []
+
+[dependency-groups]
+chemical-space = [
+    "scikit-learn==1.9.1",
+    "scipy==1.18.1",
+    "umap-learn==0.5.12",
+    "numba==0.68.0",
+    "pynndescent==0.6.0",
+]
+
+[tool.uv.dependency-groups]
+chemical-space = { requires-python = ">=3.12" }

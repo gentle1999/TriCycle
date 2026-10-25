@@ -11,18 +11,21 @@ from tricycle_core.errors import InvalidRequestError
 ENE_SMARTS = "[#6+0,#7+0]=[#6+0,#7+0]"
 ALKYNE_SMARTS = "[#6+0]#[#6+0]"
 DIENE_SMARTS = "[#6+0,#7+0]=[#6+0,#7+0]-[#6+0,#7+0]=[#6+0,#7+0]"
+BENZENE_SMARTS = "[c]1~[c]~[c]~[c]~[c]~[c]~1"
 
 
 @dataclass(frozen=True)
 class ScreeningRules:
     """Versioned acceptance policy; no atom-count or symmetry limits."""
 
-    version: str = "da-substrates-v3"
+    version: str = "da-substrates-v5"
     allowed_elements: tuple[str, ...] = ("C", "H", "O", "N", "F", "Cl", "S", "P")
     max_alkyl_carbons: int = 2
+    max_ene_sites: int = 2
+    max_diene_sites: int = 2
 
     def __post_init__(self) -> None:
-        if self.version != "da-substrates-v3":
+        if self.version != "da-substrates-v5":
             raise InvalidRequestError("unsupported screening rules version")
         if (
             not isinstance(self.allowed_elements, (tuple, list))
@@ -37,10 +40,14 @@ class ScreeningRules:
         object.__setattr__(self, "allowed_elements", tuple(self.allowed_elements))
         if type(self.max_alkyl_carbons) is not int or self.max_alkyl_carbons < 0:
             raise InvalidRequestError("max_alkyl_carbons must be a nonnegative integer")
+        for name in ("max_ene_sites", "max_diene_sites"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 1:
+                raise InvalidRequestError(f"{name} must be a positive integer")
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> ScreeningRules:
-        unknown = set(value) - {"version", "allowed_elements", "max_alkyl_carbons"}
+        unknown = set(value) - {"version", "allowed_elements", "max_alkyl_carbons",
+                                "max_ene_sites", "max_diene_sites"}
         if unknown:
             raise InvalidRequestError(f"unknown screening rules: {sorted(unknown)}")
         return cls(**dict(value))
@@ -57,9 +64,85 @@ class ScreeningDecision:
     ene_reason: str
     diene_reason: str
     alkyl_branches: tuple[tuple[int, ...], ...] = ()
+    ene_site_count: int = 0
+    diene_site_count: int = 0
 
 
-def diene_site_reason(molecule: Any, path: tuple[int, ...]) -> str:
+@dataclass(frozen=True)
+class ScreeningSites:
+    """All accepted paths and their full-molecule symmetry equivalence classes."""
+
+    ene: tuple[tuple[int, ...], ...]
+    diene: tuple[tuple[int, ...], ...]
+    blocked_diene_reasons: tuple[str, ...] = ()
+    ene_classes: tuple[tuple[tuple[int, ...], ...], ...] = ()
+    diene_classes: tuple[tuple[tuple[int, ...], ...], ...] = ()
+
+    @property
+    def ene_site_count(self) -> int:
+        return len(self.ene_classes)
+
+    @property
+    def diene_site_count(self) -> int:
+        return len(self.diene_classes)
+
+
+def site_equivalence_classes(
+    molecule: Any, paths: tuple[tuple[int, ...], ...],
+) -> tuple[tuple[tuple[int, ...], ...], ...]:
+    """Partition paths modulo stereochemistry-preserving graph symmetry and reversal.
+
+    Canonical SMILES of individually position-colored graphs provide exact path
+    identities without enumerating a potentially factorial automorphism group.
+    Aromatic bond types are retained, so an arbitrary Kekule assignment cannot
+    break molecular symmetry. Original atom maps are annotations, not colors.
+    Atom symmetry ranks only prepartition candidates; equal ranks alone never
+    establish equivalence of correlated multi-atom paths.
+    """
+    from rdkit import Chem
+
+    if len(paths) < 2:
+        return tuple((path,) for path in paths)
+    parent = Chem.Mol(molecule)
+    for atom in parent.GetAtoms():
+        atom.SetAtomMapNum(0)
+    ranks = Chem.CanonicalRankAtoms(parent, breakTies=False, includeChirality=True,
+                                    includeIsotopes=True, includeAtomMaps=False)
+    buckets: dict[tuple[int, ...], list[tuple[int, ...]]] = {}
+    for path in paths:
+        ranked = tuple(ranks[index] for index in path)
+        buckets.setdefault(min(ranked, ranked[::-1]), []).append(path)
+    classes = []
+    for bucket in buckets.values():
+        if len(bucket) == 1:
+            classes.append(tuple(bucket))
+            continue
+        identities: dict[str, list[tuple[int, ...]]] = {}
+        for path in bucket:
+            keys = []
+            for direction in (path, path[::-1]):
+                marked = Chem.Mol(parent)
+                for position, index in enumerate(direction, 1):
+                    marked.GetAtomWithIdx(index).SetAtomMapNum(position)
+                keys.append(Chem.MolToSmiles(marked, isomericSmiles=True))
+            identities.setdefault(min(keys), []).append(path)
+        classes.extend(tuple(sorted(group)) for group in identities.values())
+    return tuple(sorted(classes))
+
+
+def benzene_ring_atoms(molecule: Any, query: Any = None) -> tuple[frozenset[int], ...]:
+    """Find aromatic six-carbon cycles before or after Kekulization."""
+    if query is None:
+        from rdkit import Chem
+
+        query = Chem.MolFromSmarts(BENZENE_SMARTS)
+    return tuple(frozenset(ring) for ring in molecule.GetSubstructMatches(query, maxMatches=0)
+                 if all(molecule.GetBondBetweenAtoms(a, b).GetIsAromatic()
+                        for a, b in zip(ring, (*ring[1:], ring[0]), strict=True)))
+
+
+def diene_site_reason(molecule: Any, path: tuple[int, ...], *,
+                      benzene_rings: tuple[frozenset[int], ...] | None = None) -> str:
     """Classify one matched C/N double-single-double path in either direction.
 
     The approved topology gate blocks a ring central bond with exactly one
@@ -67,6 +150,12 @@ def diene_site_reason(molecule: Any, path: tuple[int, ...]) -> str:
     not inspect unrelated rings or establish reaction feasibility. Callers
     supply a four-atom match of DIENE_SMARTS on a Kekule molecular graph.
     """
+    if benzene_rings is None:
+        benzene_rings = benzene_ring_atoms(molecule)
+    # Neither reacting double bond may borrow a benzene-ring bond, even if
+    # the complete four-atom path extends outside that ring (e.g. styrene).
+    if any(set(path[:2]) <= ring or set(path[2:]) <= ring for ring in benzene_rings):
+        return "benzene_ring_site"
     left, central, right = (
         molecule.GetBondBetweenAtoms(a, b) for a, b in zip(path[:-1], path[1:], strict=True)
     )
@@ -179,6 +268,40 @@ class SubstrateScreener:
         self.ene = Chem.MolFromSmarts(ENE_SMARTS)
         self.alkyne = Chem.MolFromSmarts(ALKYNE_SMARTS)
         self.diene = Chem.MolFromSmarts(DIENE_SMARTS)
+        self.benzene = Chem.MolFromSmarts(BENZENE_SMARTS)
+
+    def reactive_sites(self, molecule: Any) -> ScreeningSites:
+        """Count distinct bonds and paths on a deterministic canonical Kekule graph.
+
+        All accepted paths are retained; counts use their symmetry classes.
+        Counts have no substructure-match cap or automorphism enumeration cap.
+        Indices refer to the canonical SMILES round-trip graph, not source rows.
+        """
+        from rdkit import Chem
+
+        parent = Chem.MolFromSmiles(Chem.MolToSmiles(molecule, isomericSmiles=True))
+        matching = Chem.Mol(parent)
+        Chem.Kekulize(matching)
+        rings = benzene_ring_atoms(matching, self.benzene)
+        paths = {min(path, path[::-1]) for path in
+                 matching.GetSubstructMatches(self.diene, uniquify=False, maxMatches=0)}
+        accepted, blocked = [], []
+        for path in sorted(paths):
+            reason = diene_site_reason(matching, path, benzene_rings=rings)
+            if reason == "accepted":
+                accepted.append(path)
+            else:
+                blocked.append(reason)
+        diene_doubles = {tuple(sorted(bond)) for path in accepted
+                         for bond in (path[:2], path[2:])}
+        ene = {tuple(sorted(bond)) for query in (self.ene, self.alkyne)
+               for bond in matching.GetSubstructMatches(query, maxMatches=0)
+               if not any(set(bond) <= ring for ring in rings)
+               and tuple(sorted(bond)) not in diene_doubles}
+        ene_paths, diene_paths = tuple(sorted(ene)), tuple(accepted)
+        return ScreeningSites(ene_paths, diene_paths, tuple(blocked),
+                              site_equivalence_classes(parent, ene_paths),
+                              site_equivalence_classes(parent, diene_paths))
 
     def evaluate(self, smiles: str) -> ScreeningDecision:
         """Apply every ZINC candidate gate, including specified stereochemistry."""
@@ -210,12 +333,16 @@ class SubstrateScreener:
             return rejected("net_charge")
         if any(atom.GetNumRadicalElectrons() for atom in molecule.GetAtoms()):
             return rejected("radical")
-        matching = Chem.Mol(molecule)
-        Chem.Kekulize(matching)
-        ene_matches = matching.GetSubstructMatches(self.ene) + matching.GetSubstructMatches(self.alkyne)
-        diene_matches = matching.GetSubstructMatches(self.diene)
-        if not ene_matches and not diene_matches:
+        sites = self.reactive_sites(molecule)
+        ne, nd = sites.ene_site_count, sites.diene_site_count
+        if not ne and not nd:
             return rejected("no_reactive_substructure")
+        if ne > self.rules.max_ene_sites:
+            return ScreeningDecision("", "too_many_ene_sites", "too_many_ene_sites",
+                                     ene_site_count=ne, diene_site_count=nd)
+        if nd > self.rules.max_diene_sites:
+            return ScreeningDecision("", "too_many_diene_sites", "too_many_diene_sites",
+                                     ene_site_count=ne, diene_site_count=nd)
         branches = terminal_alkyl_branches(molecule)
         oversized = tuple(
             branch for branch in branches if len(branch) > self.rules.max_alkyl_carbons
@@ -224,16 +351,15 @@ class SubstrateScreener:
             return ScreeningDecision("", "long_terminal_alkyl", "long_terminal_alkyl", oversized)
         if require_specified_stereo and _unspecified_stereo(molecule):
             return rejected("unspecified_stereo")
-        ene_reason = "accepted" if ene_matches else "no_reactive_substructure"
-        diene_reason = "accepted" if diene_matches else "no_reactive_substructure"
-        # A blocked site never vetoes another accepted site in the molecule.
-        if diene_matches and all(
-            diene_site_reason(matching, match) != "accepted" for match in diene_matches
-        ):
+        ene_reason = "classified_as_diene" if nd else "accepted"
+        diene_reason = "accepted" if nd else "no_reactive_substructure"
+        if not nd and "constrained_endocyclic_exocyclic_diene" in sites.blocked_diene_reasons:
             diene_reason = "constrained_endocyclic_exocyclic_diene"
         return ScreeningDecision(
             Chem.MolToSmiles(molecule, isomericSmiles=True),
             ene_reason,
             diene_reason,
             branches,
+            ne,
+            nd,
         )

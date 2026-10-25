@@ -2346,6 +2346,11 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+clustering = [
+    { name = "scikit-learn" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 gfnff = [
     { name = "ase" },
     { name = "gfnff", marker = "python_full_version < '3.14'" },
@@ -2357,10 +2362,12 @@ requires-dist = [
     { name = "gfnff", marker = "python_full_version < '3.14' and extra == 'gfnff'", specifier = ">=0.1.1" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "rdkit", specifier = ">=2024.3.1" },
+    { name = "scikit-learn", marker = "extra == 'clustering'", specifier = ">=1.7,<2" },
+    { name = "scipy", marker = "extra == 'clustering'", specifier = ">=1.17,<2" },
     { name = "tricycle-core", editable = "packages/tricycle-core" },
     { name = "tricycle-rits", editable = "packages/tricycle-rits" },
 ]
-provides-extras = ["gfnff"]
+provides-extras = ["clustering", "gfnff"]
 
 [[package]]
 name = "tricycle-rits"

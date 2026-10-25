@@ -6,16 +6,26 @@
 
 `reactionopt.screen-substrates` screens mounted ZINC stock files into ene/diene
 collections using versioned chemical rules, including a bound on terminal alkyl
-substituents without a heavy-atom or symmetry limit. It preserves source records
+substituents without a heavy-atom limit or requirement that molecules be locally symmetric. The current policy excludes
+benzene-ring sites and caps independent ene and accepted diene symmetry-class counts. It preserves source records
 and hashes, reports exclusion counts, and performs no 3D sampling or reaction
 enumeration. See the [rulebook](../../docs/substrate-screening.md) and
 [operating skill](../../.agents/skills/reactionopt-screen-substrates/SKILL.md).
 `screening_rules.py` owns the graph predicates; `screening.py` owns the typed
-request and streaming file execution. Default planning never opens NAS inputs.
+request and streaming file execution; `screening_parallel.py` owns spawned
+file workers and deterministic merging. Optional `workers` enables parallel full
+scans through the same serial chemical evaluator. Default planning never opens NAS inputs.
 The current request permits nitrile functional groups and C≡C ene centers, and
 classifies each C/N diene path independently. A ring central single bond with
 exactly one ring flanking double bond blocks that site; another accepted site
-retains the molecule. Unrelated rings do not veto the molecule, and no
+retains the molecule subject to molecule-level site-count limits.
+Diene constituent double bonds from all accepted paths do not count as independent ene sites.
+Full-molecule symmetry merges equivalent bonds and paths, preserving isotopes,
+charges and specified stereochemistry; reversed diene paths are also merged.
+`ScreeningSites` retains every raw accepted path plus `ene_classes` and
+`diene_classes`; its count properties and CSV counts report equivalence classes. Both
+symmetry-inequivalent site counts must be at most two in the project request, and molecules with
+accepted diene sites enter only the diene collection. Unrelated rings do not veto the molecule, and no
 scaffold-specific whitelist is required. O/S reacting atoms remain outside
 scope. This screening change does not extend the separate double-bond DA
 enumeration template to alkynes; see the rulebook for exact boundaries.
@@ -300,3 +310,37 @@ See [`configs/example-reactionopt-profile-request.toml`](../../configs/example-r
 - [`src/tricycle_reactionopt/conformers.py`](src/tricycle_reactionopt/conformers.py): endpoint conformer sampling and deduplication.
 - [`src/tricycle_reactionopt/rits.py`](src/tricycle_reactionopt/rits.py): RitS pipeline configuration/commands, `LocalRitsPipelineSampler`, and TS parsing.
 - [`tests/`](tests/): complete explicit hydrogens, complete mapping, independent endpoint branches, pipeline commands, atom-map restoration, dry-run, and output round trips.
+
+## Unsupervised substrate collection selection
+
+`substrate_selection.py` selects actual stock molecules from a complete strict
+screening result. It groups accepted records by stereo-independent connectivity,
+preserves the first strict stock stereoisomer and its provenance, and weights
+unique connectivities equally. Nonchiral radius-three ECFP bit vectors are
+clustered using sparse BisectingKMeans with Euclidean distance. Each cluster
+contributes its actual nearest-centroid molecule, with stable connectivity-order
+tie breaking. This is not Tanimoto/Butina clustering.
+
+The request specifies `screening_dir`, `output_dir`, `ene_count`, `diene_count`,
+`random_seed`, `fingerprint_bits`, `fingerprint_threads`, `n_init` and `max_iter`.
+It accepts no historical-reference or anchor input. Selection lists and source
+hashes are frozen before an offline historical comparison can read them. The
+original accepted records remain in the screening outputs; clustering does not
+change chemical admission rules. Install the package's `clustering` extra for
+its SciPy/scikit-learn dependencies.
+
+```bash
+python -m tricycle_reactionopt.substrate_selection /path/to/request.toml
+python -m tricycle_reactionopt.substrate_selection /path/to/request.toml --live
+```
+
+The first command plans without reading the screened collection. Live selection
+requires a fresh output directory and writes connectivity pools, sparse ECFP6
+matrices, cluster assignments/centers, selected CSVs with reaction-site counts, and a source-bound selection
+record. Failed selections preserve their error state; completed outputs are
+never overwritten. The separate analysis environment provides the pinned
+`chemical-space` group for a reproducible selection/projection workflow.
+
+The selected role pools must have disjoint connectivity identities before the
+selection is frozen. Original source provenance and strict revalidation remain
+mandatory; historical molecules cannot supply selection anchors.

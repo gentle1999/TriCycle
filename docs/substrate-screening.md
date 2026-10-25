@@ -1,181 +1,190 @@
 # Diels–Alder substrate screening
 
-`reactionopt.screen-substrates` converts mounted ZINC stock files into two
-substrate collections. The owning implementation is `tricycle-reactionopt`;
-the application handles invocation and task records. The request is
+`reactionopt.screen-substrates` converts stock SMILES files into source-bound,
+mutually exclusive ene and diene collections. Runtime graph predicates belong
+to `tricycle-reactionopt/screening_rules.py`; streaming and file workers belong
+to `screening.py` and `screening_parallel.py`. Planning does not open source
+files, download data, or read credentials.
+
+The mounted-source request is
 [`configs/zinc-substrate-screening.toml`](../configs/zinc-substrate-screening.toml).
-Its `reference_notebook` records the source notebook revision. Planning does not
-open the source directory, download data, or read credentials.
+The local-copy request is
+[`configs/zinc-instock-local-screening.toml`](../configs/zinc-instock-local-screening.toml).
+The reference notebook records ancestry; the current chemical policy is the
+approved version below, rather than the notebook's original filters.
 
-## Rulebook: `da-substrates-v3`
-
-The following rules define acceptance. They are graph screening rules,
-not evidence of reaction feasibility or a substitute for later calculations.
+## Rulebook: `da-substrates-v5`
 
 | ID | Scope | Acceptance condition |
 | --- | --- | --- |
-| R01 | Both | RDKit can parse and sanitize a nonempty SMILES. Invalid structures are rejected, never repaired. |
-| R02 | Both | Every element belongs to `allowed_elements`: C, H, O, N, F, Cl, S, P in the project request. B, Si, Br and I are excluded. |
-| R03 | Both | Total formal charge is zero. Oppositely charged atoms are allowed when their sum is zero. |
+| R01 | Both | RDKit parses and sanitizes a nonempty SMILES. Invalid structures are rejected without repair. |
+| R02 | Both | Elements belong to the configured subset of C, H, O, N, F, Cl, S, P. |
+| R03 | Both | Total formal charge is zero. Internally opposite charges can remain. |
 | R04 | Both | No atom has radical electrons. |
-| R05 | Both | Triple bonds are allowed. A nitrile is an allowed functional group, not by itself an ene center. |
-| R06 | Ene | At least one neutral C/N double bond matches `[#6+0,#7+0]=[#6+0,#7+0]`, or a neutral C≡C matches `[#6+0]#[#6+0]`, after Kekulé conversion. |
-| R06 | Diene | At least one conjugated neutral C/N path matches `[#6+0,#7+0]=[#6+0,#7+0]-[#6+0,#7+0]=[#6+0,#7+0]` after Kekulé conversion. |
-| R07 | Both | Every terminal saturated acyclic C/H branch has at most `max_alkyl_carbons` carbons (2 in the project request). |
-| R08 | Both | No unspecified stereochemistry under the reference's explicit-H double-bond/ring check and stereo enumeration before and after removal of explicit Hs. |
-| R09 | Diene site | Reject a matched four-atom path when its central single bond is a ring bond and exactly one of its two flanking double bonds is a ring bond. This is the retained endocyclic/exocyclic topology gate. |
-| R10 | Diene collection | At least one matched diene site passes R09. A blocked site or an unrelated ring cannot veto another accepted site. The old terminal-atom ring-membership veto is removed. |
+| R05 | Both | Triple bonds and nitrile substituents are permitted. C≡N itself is not an ene center. |
+| R06 | Sites | Neutral C/N double bonds or neutral C≡C supply raw ene matches. A neutral C/N double–single–double four-atom path supplies a raw diene match. |
+| R07 | Both | Every detachable terminal saturated acyclic C/H branch has at most `max_alkyl_carbons` carbons, two in the project request. |
+| R08 | ZINC only | No unspecified stereochemistry under the explicit-H double-bond/ring and stereo-enumeration checks described below. |
+| R09 | Diene site | Reject a path whose central single bond is a ring bond and exactly one flanking double bond is a ring bond. |
+| R10 | Sites | An ene bond in an aromatic six-carbon ring is excluded. A diene path is excluded if either reacting double bond belongs to such a ring, including fused systems and paths extending outside the ring. |
+| R11 | Both | At most `max_ene_sites` symmetry-inequivalent independent ene sites and `max_diene_sites` accepted diene site classes, both two in the project request. Exceeding either limit rejects the entire molecule. |
+| R12 | Classification | Any molecule with at least one accepted diene path enters only the diene collection. A molecule with no accepted diene path and at least one independent ene site enters the ene collection. |
 
-All applicable rules must pass. A molecule can belong to both collections.
-There is **no heavy-atom limit**, no local symmetry or mirror-equivalence
-requirement, no scaffold representative selection, no fixed sample size, and
-no 3D embedding gate. Both specified enantiomers can pass.
+O/S/P reacting atoms remain excluded. These elements can occur elsewhere.
+C=O, C=S, N=O and O/S-containing four-atom paths do not establish eligibility.
+A furan or thiophene carbon-only conjugated path can qualify. Enyne-only paths
+are not dienes: the query requires two double bonds. There is no heavy-atom
+cap, requirement for local symmetry or mirror equivalence, scaffold quota, 3D embedding,
+conformer search or energy filter. Graph admission does not prove useful
+uncatalyzed DA reactivity.
 
-**R08 applies to deterministic ZINC candidate admission only.** Missing historical
-stereo annotation must not exclude a literature molecule or count as a failure
-of historical overlap. Primary historical overlap uses canonical connectivity
-with stereo removed from both sides, retaining isotopes, charge, fragments and
-bond orders. Known stereo annotations can support a separate secondary analysis.
-Strict rule replay (including R08) is a ZINC-admission diagnostic, not historical
-coverage or measured stock overlap.
+## Site identity and counts
 
-`SubstrateScreener.evaluate` remains the strict scanner entry point.
-`evaluate_historical_connectivity` skips only R08 and evaluates all remaining
-rules, including later ring predicates. It is a non-stereo policy-compatibility
-diagnostic, not a substitute for matching historical connectivity to an actual
-ZINC inventory. Do not count every first-failure R08 record as otherwise passing.
+Counting uses a canonical isomeric-SMILES round trip followed by RDKit Kekulé
+conversion, with aromatic flags retained. The canonical order prevents source
+atom numbering from changing the chosen Kekulé representation or site counts.
+This is one deterministic Kekulé representation, not enumeration of all
+resonance structures. Aromatic six-carbon cycles are identified by aromatic
+carbon atoms and aromatic bond flags, including after Kekulization.
 
-O and S remain allowed molecular elements, but **O/S atoms are intentionally
-excluded from reacting centers**. C=O, C=S, N=O and O/S-containing four-atom
-paths do not establish eligibility. A furan or thiophene may qualify through a
-four-carbon conjugated path; its ring O/S is outside that path. Neutral C=N
-centers remain supported. C≡N and N≡N do not independently qualify as ene centers.
-Enyne-only paths do not qualify as dienes; the four-atom query still requires
-two double bonds.
+All eligible reaction bonds and accepted four-atom paths are retained for diagnostics.
+The limits count **symmetry-inequivalent site classes**, not raw matches. Two ene
+bonds are equivalent if a full-molecule graph automorphism maps their endpoints
+onto each other. Two diene paths are equivalent if such a mapping preserves the
+ordered four positions, allowing reversal. Element, isotope, formal charge,
+bond type, fragments and specified stereochemistry are preserved. Source atom-map
+annotations are ignored. Aromatic symmetry is evaluated on the aromatic parent,
+not broken by the selected Kekule double-bond placement. This does not expand
+the raw matches to additional resonance forms.
 
-R07 examines both sides of each non-ring single bond. A qualifying side contains
-only neutral, nonradical, non-ring sp3 carbons and their hydrogens. It connects to
-the rest of the molecule through that bond only. Count **all** branch carbons,
-not the longest path. Keep maximal branches for diagnostic atom indices.
-Reactive C/N double-bond or C≡C atoms cannot be members of these saturated branches.
-The attachment atom may be carbon, a ring atom, or a heteroatom; for example,
-propoxy and N-propyl groups are covered too.
+The implementation canonicalizes position-colored molecular graphs, merging
+reverse orientations. Atom symmetry ranks prepartition candidates but cannot
+alone prove equivalence of a complete path. There is no capped automorphism
+enumeration or substructure-match truncation. Different central bonds and
+symmetry-related positions may share a class if a full-graph mapping exists;
+sharing atoms or belonging to one conjugated system is not sufficient.
 
-| Example SMILES | R07 result | Meaning |
-| --- | --- | --- |
-| `C=CCC` | Pass | Ethyl attached to an ene |
-| `C=CCCC` | Reject | Propyl |
-| `C=CC(C)C` | Reject | Isopropyl has three carbons |
-| `C=CC(C)(C)C` | Reject | tert-Butyl has four carbons |
-| `C=COCC` / `C=COCCC` | Pass / reject | Ethoxy / propoxy |
-| `C=CC1CCCCC1` | Pass | Ring is not an acyclic alkyl branch |
-| `C=CCCCO` | Pass | Hydroxy-functionalized chain has two attachments to the retained structure |
-| `C=C[C@H](O)CCC` | Reject | The independently detachable propyl tail still qualifies |
-| `C=CCCCCC=C` | Pass | A linker connecting two ene sites is not a terminal branch |
-| `C=C/C=C/CC` | Pass | Diene atoms are not counted as an alkyl substituent |
+First apply the benzene and D-type site checks. A cross-boundary path cannot
+borrow even one double bond from a benzene ring; thus styrene remains an ene,
+not a diene. This exclusion also applies to the six-carbon aromatic rings in
+naphthalene and anthracene. A remote phenyl group does not veto an otherwise
+independent side-chain diene. Then remove from the ene set
+every double bond belonging to any accepted diene path. A double bond shared
+by multiple diene paths is removed once. Thus diene constituent double bonds
+**do not count toward the independent ene limit**. The symmetry classes are formed only after removing all accepted diene
+constituent double bonds, including paths other than the class representative.
 
-Passing R07 alone does not imply acceptance by the other rules.
-This definition deliberately does not collapse functionalized chains, rings,
-multiple reactive sites, tautomers, protonation states, isotopes or specified
-stereoisomers. No additional subjective "meaningless extension" rules are
-enabled. Future changes require explicit chemical definitions, examples and
-a reviewed request/version; do not infer them from molecular size.
+Both limits apply to every molecule, including prospective dienes. A molecule
+with three inequivalent additional ene classes fails even if it has a diene.
+Three symmetry-equivalent additional ene bonds count as one class and can pass
+the site limit. Any molecule with a diene still enters only the diene collection.
+A path blocked by R09 does not supply a diene site; its otherwise eligible
+double bonds can still supply ene sites. A molecule with another valid diene
+path remains eligible subject to the global site limits.
 
-## Site-based ring policy
+| Example | Inequivalent ene classes | Inequivalent diene classes | Role before other gates |
+| --- | ---: | ---: | --- |
+| Ethene `C=C` | 1 | 0 | Ene |
+| Separated terminal alkenes `C=CCCCCC=C` | 1 | 0 | Ene |
+| Three equivalent vinyl groups `C=CC(C=C)C=C` | 1 | 0 | Ene |
+| Three inequivalent vinyl groups `C=CC(CC=C)CCC=C` | 3 | 0 | Reject: ene limit |
+| Butadiene `C=CC=C` | 0 | 1 | Diene |
+| Symmetric hexatriene `C=C/C=C/C=C` | 0 | 1 | Diene |
+| Symmetric octatetraene `C=C/C=C/C=C/C=C` | 0 | 2 | Diene |
+| Asymmetric octatetraene `C=C/C=C/C=C/C=C/F` | 0 | 3 | Reject: diene limit |
+| Cyclopentadiene `C1C=CC=C1` | 0 | 1 | Diene |
+| Furan `c1ccoc1` | 0 | 1 | Diene |
+| 1,2,4,5-Tetrazine `c1nncnn1` | 0 | 2 | Diene |
+| Benzene / naphthalene / anthracene | 0 | 0 | No eligible site |
+| Styrene `C=Cc1ccccc1` | 1 | 0 | Ene; the ring double bond cannot supply a diene |
+| Phenylbutadiene `C=C/C=C/c1ccccc1` | 0 | 1 | Diene; the side-chain path remains eligible |
+| D-type `C=C1C=COC1` | 2 | 0 | Ene; its diene path is blocked |
 
-Substructure matching calls `Chem.Kekulize` without clearing aromatic flags and
-uses the default `useChirality=False`. Every matched neutral C/N
-`A=B-C=D` path is classified independently by `diene_site_reason`.
-The path is blocked only when `B-C` is a ring bond and exactly one of `A=B`
-and `C=D` is a ring bond. Reversing the path gives the same result. The molecule
-passes the diene ring gate if **any** matched path is accepted.
+Unsubstituted tetrazine has three raw paths: one carbon-terminated path and
+two symmetry-related nitrogen-terminated paths. They form two classes and pass
+the current limit without a family exception. These graph matches do not prove
+three independent reaction channels. Original historical reaction records remain
+in the literature reference regardless of prospective admission.
 
-This replaces the global single-double-single ring exclusion (old R09.1), the
-old terminal-atom ring-membership veto and the three-family whitelist. The
-retained endocyclic/exocyclic predicate (old R09.2) is applied to the actual
-diene path only. There are no scaffold-specific exceptions or ring-size
-thresholds. This is an explicit project topology filter, not a proof of
-s-cis accessibility, a reaction-rate prediction or a universal assertion about
-all possible macrocycles. No conformer or barrier calculation is performed.
+## Terminal alkyl and stereo boundaries
 
-| Example | Diene site result, subject to the other gates |
-| --- | --- |
-| A: 1,3-cyclohexadiene `C1=CC=CCC1` | Accepted; all three path bonds are ring bonds |
-| B: phenylbutadiene `C=C/C=C/c1ccccc1` | Accepted; phenyl cannot veto the acyclic path |
-| C: MFP pyrazole `CC1(F)C(c2ccccc2)=NN=C1c1ccccc1` | Accepted C=N–N=C path |
-| D: `C=C1C=COC1` | Sole path blocked; one flanking double bond is exocyclic |
-| E: `Cc1ccc(C)n1Cc1ccco1` | Accepted furan carbon path; remote pyrrole does not veto it |
-| F: `n1nc2c(o1)S#S2` | Accepted C/N path; fused-ring terminal membership is no longer a veto |
-| Cyclopentadiene / 1,2,4,5-tetrazine / anthracene | Accepted paths without a family whitelist |
-| A blocked D-like site plus an independent accepted site | Molecule retained; blocked site still fails R09 |
-
-Aromatic Kekule paths remain within the broad graph candidate definition.
-Consequently benzene and naphthalene are no longer globally rejected as dienes.
-Admission must not be interpreted as evidence of useful uncatalyzed DA reactivity.
-No aromaticity/activation-energy exclusion has been added. Such a restriction
-would require a separate explicit chemical definition. The fused sulfur example
-is a historical computational model, not a claim of purchasability or stability.
-
-O/S atoms remain excluded from the matched reacting path, not from the whole
-molecule. Other gates still apply, including charge, terminal alkyl and specified
-stereo for ZINC. Accepted molecule lists are not reaction-site masks: downstream
-reaction enumeration must apply the site predicate to its chosen paths. The
-separate enumerator is not automatically changed by this screening update.
-
-The previous rule version is rejected by the current request validator rather
-than silently reinterpreted. Existing source snapshots and old run outputs retain
-their recorded version and hashes; fresh scans use a fresh directory. The
-notebook link documents ancestry, not identity with the approved revised policy.
-
-This update changes **substrate screening**. The separate `enumerate-da`
-reaction template currently describes double-bond dienophiles; an accepted
-C≡C substrate does not imply that this enumerator generates an alkyne DA product.
-No reaction template or calculation protocol is changed by screening acceptance.
+R07 examines both sides of every non-ring single bond. A qualifying branch has
+one attachment to the rest of the graph and contains only neutral, nonradical,
+non-ring sp3 carbons and their hydrogens. Count all branch carbons, not the
+longest path. The attachment atom can be carbon, a ring atom or a heteroatom.
+Maximal branches supply diagnostic atom indices on the original input graph.
+Propyl, isopropyl, tert-butyl, propoxy and N-propyl tails exceed the project
+limit; ethyl and ethoxy pass it. Rings, functionalized two-ended chains, and
+linkers between reaction sites are not pure terminal alkyl branches. Passing
+this rule does not imply acceptance by other rules.
 
 R08 checks explicit-H double bonds using symmetry ranks, exempting endpoints
-whose containing rings are all smaller than seven atoms, then rejects if a
-second distinct stereoisomer exists in either explicit-H or H-removed form.
-The implementation evaluates this existence test by lazy enumeration, stopping
-at the second result. It does not randomly sample up to three isomers as the
-reference did. No 3D embedding or unspecified-isomer expansion is performed.
-See [RDKit stereo enumeration documentation](https://www.rdkit.org/docs/source/rdkit.Chem.EnumerateStereoisomers.html).
+whose containing rings are all smaller than seven atoms. It then rejects if
+lazy stereo enumeration finds a second distinct isomer in either explicit-H
+or H-removed form. There is no random capped isomer sampling, unspecified-isomer
+expansion or 3D embedding. Both explicitly specified enantiomers can pass.
 
-## Request and outputs
+**R08 applies only to deterministic ZINC admission.** Historical missing stereo
+must not exclude a literature molecule or count as failed historical overlap.
+`evaluate_historical_connectivity` skips only R08 for a current-policy
+compatibility diagnostic. It does not establish inventory overlap. Actual
+historical overlap compares connectivity against a measured inventory, removing
+stereo on both sides while retaining charges, isotopes, fragments and bond
+orders. No automatic desalting, neutralization or tautomer normalization occurs.
+
+## Requests, execution and evidence
 
 Required: `source_dir`. Optional: `input_glob` (default `*/*.smi`), `output_dir`,
-`max_records`, `reference_notebook`, and `[rules]`. The rules table accepts
-`version`, `allowed_elements`, and `max_alkyl_carbons`; other fields are errors.
-The version binds R01–R10 semantics; it is not a source revision. Source paths
-are relative to the invocation work directory unless absolute. Inputs must have
-the whitespace-separated header `smiles zinc_id` and exactly two fields per
-nonempty data line. IDs remain strings, preserving leading zeros.
+`max_records`, `workers`, `reference_notebook` and `[rules]`. The rules table
+accepts only `version`, `allowed_elements`, `max_alkyl_carbons`, `max_ene_sites`
+and `max_diene_sites`. Count bounds must be positive integers; the alkyl bound
+can be zero. Old rule versions are rejected rather than silently reinterpreted.
+Original run records and archived source retain their original versions.
 
-The task writes a new `screening/` directory within its output/run directory:
+Relative paths resolve against the invocation work directory. Source files
+must have whitespace-separated header `smiles zinc_id` and exactly two fields
+per nonempty data line. IDs remain strings, including leading zeros. Source
+symlinks must stay within the source directory. Inputs are read-only.
 
-- `request.toml`: exact screening configuration.
-- `ene.csv`, `diene.csv`: every accepted source record with original SMILES,
-  canonical isomeric SMILES, canonical-string SHA-256 `structure_id`, ZINC ID,
-  source path and line number. Duplicate records remain traceable. Consumers
-  can group identical `structure_id` values rather than sample duplicate rows.
-- `inputs.csv`: bytes read, SHA-256, record count and `fully_read` for each
-  processed file. For a partial file, the hash covers only the consumed prefix.
-- `summary.toml`: status, completeness, first-failure counts for each role,
-  rule hash, implementation hashes, RDKit version and successful output hashes.
+Execution creates a fresh `screening/` directory containing:
 
-Records are processed in sorted file order and source row order. Counts are
-first-failure counts, not counts of every rule that a molecule would fail.
-Evaluation short-circuits: R01–R05 first; no match for either role rejects early;
-otherwise R07 and R08 apply to both roles before role-specific R06/R09/R10.
-Each role's counts sum to the number of processed records. Invalid SMILES are
-counted; malformed file schemas, I/O errors and unexpected chemistry exceptions
-fail the task and preserve partial outputs. An existing `screening/` directory
-is never overwritten. This first implementation has no resume operation;
-reruns use a new task directory. NAS source files are read only.
+- `request.toml`: the exact request.
+- `ene.csv`, `diene.csv`: all accepted source records with original and
+  canonical isomeric SMILES, canonical-string SHA-256 structure ID, ZINC ID,
+  source path/line, `ene_site_count`, and `diene_site_count` (symmetry-inequivalent classes). Duplicate source
+  provenance remains. The two role lists are mutually exclusive.
+- `inputs.csv`: byte count, SHA-256, record count and complete-read status for
+  each source file. A truncated probe hash covers only the consumed prefix.
+- `summary.toml`: status, completeness, first-outcome counts for each role,
+  software/rule/implementation bindings and successful output hashes.
 
-`max_records` is for validation probes. Truncation sets `complete=false` and
-`status="partial"`; such output must not be published as a complete sampling
-space. A source read failure is also never reported as completion.
-Complete reusable datasets belong under `artifacts/datasets/` or the configured
-shared store, with task records referencing their verified hashes. This
-capability initially writes task-owned screening outputs; it does not publish
-a dataset, enumerate the ene×diene Cartesian product, or submit calculations.
+Outcome counts are first outcomes, not all simultaneously violated rules.
+Evaluation checks parsing/elements/charge/radicals, then accepted sites and their
+count limits, terminal alkyl branches, specified stereo, and exclusive role
+classification. `classified_as_diene` is an ene-list exclusion, not rejection
+from the complete candidate space. Each role's outcome counts partition all
+processed records.
+
+Malformed schemas, I/O errors and unexpected exceptions fail the task and
+preserve available outputs. Invalid SMILES are counted and skipped. There is
+no resume operation: reruns require a fresh directory. Bounded `max_records`
+probes are partial and cannot represent a complete collection.
+
+`workers` accepts integers 1–64, default 1. Full scans can use spawned per-file
+workers calling the same strict serial evaluator. Each shard retains its
+request, source hashes and outcomes; the coordinator merges CSVs by sorted
+source path and original line, independently of completion order. A failed
+shard fails the parent. `max_records` requires one worker. Download and validate
+a local source mirror before screening when a local collection is requested.
+
+Fixed-size ECFP6 representative selection is a separate subsequent operation;
+see the [package README](../packages/tricycle-reactionopt/README.md). Historical
+molecules cannot enter screening, clustering, weighting, quotas or representative
+choice. Freeze selected-list hashes before reading history for comparison.
+
+Substrate admission does not approve every raw site in an accepted molecule.
+A downstream enumerator must apply the current site predicates to its chosen
+reacting bonds and paths. Substrate admission does not change reaction templates. The separate current
+DA enumerator supports double-bond dienophiles; permitting C≡C in this screener
+does not automatically generate alkyne DA products. A Cartesian substrate-pair
+index is not a product list or proof of reaction success.

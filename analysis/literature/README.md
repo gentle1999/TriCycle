@@ -20,7 +20,7 @@ and original source annotations remain unchanged.
 deduplicating molecules separately by source role. It exports molecular motif
 prevalence by experimental/computational source, per-publication balanced
 prevalence, descriptor distributions, scaffolds, motif pair co-occurrences, and
-first-failure coverage under the unchanged runtime substrate screener. Motifs
+first-failure compatibility under the currently configured runtime substrate screener. Motifs
 are nonexclusive molecular presence tests, not assigned reacting centers or
 evidence of favorable reactivity. Input-only and catalyst-unconfirmed records
 cannot enter this analysis. Its reference ECFP6 archive contains one radius-three,
@@ -318,3 +318,46 @@ PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricyc
 uv run --project analysis --locked python -m analysis.literature.diene_site_atlas \
   --source /path/to/remaining-constrained-dienes.csv --out /path/to/new-atlas
 ```
+
+### Frozen ZINC selection versus historical structure space
+
+`zinc_projection.py` consumes a successful, independently frozen substrate
+selection and then reads the historical connectivity reference. It verifies
+selected-list hashes, stores the complete ordered Cartesian product as numeric
+role indices, samples ZINC combinations without replacement using the recorded
+seed, and combines them with every historical ordered connectivity pair. Exact
+shared pairs are merged with both source memberships retained. ECFP6 is nonchiral
+and concatenated by role. The existing PCA/t-SNE/UMAP fitting interface is reused
+on this new joint input; prior literature-only fits remain immutable.
+
+Run with `uv run --project analysis --group chemical-space --locked`, providing
+runtime package imports through the same `PYTHONPATH` convention above. The
+`chemical-space` dependency group requires Python >=3.12 and pins the projection
+libraries. The three stages are `prepare` (requires `--selection` and `--history`),
+`project` and `render`, each with `--out`. Preparation measures historical overlap
+and Tanimoto proximity only after the selection freeze; these cannot influence
+selection. Tests protect the freeze boundary. Two-dimensional proximity is a
+visual description, not a proof of reaction feasibility or historical coverage.
+
+Screening-policy revisions affect fresh compatibility diagnostics only. They
+do not reassign the source roles of historical reaction records, drop historical
+projection points, or rewrite frozen reports. Graph motif presence is separate
+from current benzene-site exclusion, site-count limits and exclusive stock roles.
+
+`screening_stage_audit.py` replays a complete stock scan for cumulative stage
+counts. It calls the authoritative runtime screener without changing its rules,
+splits the combined site gate into explanatory raw-site, benzene and D-type
+checks, treats the site caps as full-molecule symmetry-class counts, and verifies every original first-outcome total and input hash. Counts
+include both source records and unique connectivities. A connectivity survives
+a stage if any actual stock entry passes that prefix; deduplication never admits
+an unspecified stereoisomer. D-type path exclusion does not by itself remove a
+molecule from the combined pool because its remaining ene bonds can qualify.
+
+Run `python -m analysis.literature.screening_stage_audit --screening /path/to/screening
+--selection /path/to/frozen-selection --out /path/to/empty-audit --workers 16`
+with the runtime package imports available. `--selection` optionally verifies
+the final unique role counts against the frozen pools. The report preserves
+the diagnostic order and its distinction from a different proposed filter order.
+This analysis does not rerun clustering, refit projections or inspect historical
+molecules. Validate record/identity counting and serial/parallel agreement with
+`tests/analysis/test_screening_stage_audit.py`.

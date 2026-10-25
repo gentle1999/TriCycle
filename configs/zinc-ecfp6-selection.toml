@@ -1,0 +1,9 @@
+screening_dir = "artifacts/datasets/zinc-instock/2026-10-25/local-execution-v5/screening"
+output_dir = "artifacts/datasets/zinc-instock/2026-10-25/selected-v5"
+ene_count = 2000
+diene_count = 5000
+random_seed = 42
+fingerprint_bits = 2048
+fingerprint_threads = 16
+n_init = 3
+max_iter = 100
