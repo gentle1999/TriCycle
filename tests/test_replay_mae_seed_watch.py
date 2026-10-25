@@ -13,6 +13,15 @@ from tricycle_sampling.replay.campaign import digest, save
 
 
 class SeedRecoveryTests(unittest.TestCase):
+    def test_completed_recovery_uses_round_records_without_gt(self) -> None:
+        current = self.advanced_fixture(complete=True)
+        config_path = self.seed.parent / 'experiment.json'
+        save(config_path, {**watch.read(config_path), 'evaluate_gt': False})
+        for path in self.seed.glob('round-*/evaluation-summary.json'):
+            path.rename(path.with_name('round-summary.json'))
+        with patch('tricycle_sampling.replay.audit.audit_decision'):
+            watch.validate_recovery(self.seed, current, self.record)
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

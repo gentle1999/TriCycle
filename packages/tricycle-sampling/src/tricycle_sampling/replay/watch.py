@@ -49,7 +49,8 @@ def validate_recovery(directory: Path, initial: dict[str, Any], record: Path) ->
     last_additions: set[str] = set(archived['new_ids'])
     for index in range(archived['round'], last):
         current = directory / f'round-{index:04d}'
-        point = read(current / 'evaluation-summary.json')
+        point = read(current / ('evaluation-summary.json' if config.get('evaluate_gt', True)
+                                else 'round-summary.json'))
         if (point['seed'] != initial['seed'] or point['round_index'] != index
                 or set(point['selected_ids']) != expected or len(point['selected_ids']) != len(expected)):
             raise ValueError('recovery evaluation ancestry differs')

@@ -284,6 +284,12 @@ class MaeDecisionTests(unittest.TestCase):
 
 class MaeWorkerTests(unittest.TestCase):
     protocol_guidance: str
+    evaluate_gt = True
+
+    def test_complete_trajectory_without_any_gt_file(self) -> None:
+        self.evaluate_gt = False
+        self.test_replay_completes_train_download_feedback_select_and_final_pool_without_oracle_leak()
+
     def test_fixed_panel_and_pre_update_predictions_use_selected_labels_only(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -360,7 +366,8 @@ class MaeWorkerTests(unittest.TestCase):
             fields: list[str] = list(replay_sar_worker.baseline.NATIVE_COLUMNS)
             replay_sar_worker.baseline._write_csv(assets / 'prior-structures.csv', fields, [{**r, 'G_T_activate': '0'} for r in rows])
             replay_sar_worker.baseline._write_csv(private / 'project-labels.csv', fields, rows)
-            replay_sar_worker.baseline._write_csv(private / 'evaluation.csv', fields, [{**r, 'G_T_activate': '99999'} for r in rows])
+            if self.evaluate_gt:
+                replay_sar_worker.baseline._write_csv(private / 'evaluation.csv', fields, [{**r, 'G_T_activate': '99999'} for r in rows])
             pool = [{'pair_id': replay_sar_worker.pair(r), 'materialized_sampling_cost_core_hours': '1'} for r in rows]
             replay_sar_worker.baseline._write_csv(private / 'pair-pool.csv', list(pool[0]), pool)
             initial = [p['pair_id'] for p in pool[:40]]
@@ -376,7 +383,8 @@ class MaeWorkerTests(unittest.TestCase):
                       'validation_panels': {'0': initial[:8]}, 'source_revision': sar_backend['source_revision'],
                       'sar_backend': sar_backend,
                       'training': {'epochs': 300, 'batch_size_paths': 512, 'device': 'cpu'},
-                      'evaluation_sha256': digest(private / 'evaluation.csv'),
+                      'evaluate_gt': self.evaluate_gt,
+                      **({'evaluation_sha256': digest(private / 'evaluation.csv')} if self.evaluate_gt else {}),
                       'assets_hashes': replay_campaign.hashes(assets), 'private_hashes': replay_campaign.hashes(private),
                       'bohr': {'project_id': 'test', 'image': 'test', 'machine_type': 'test'}}
             from tricycle_core.asset_store import externalize_tree
@@ -397,6 +405,8 @@ class MaeWorkerTests(unittest.TestCase):
                 return checkpoint
 
             def fake_predict(checkpoint: Path, data: Path, out: Path, recipe: dict[str, Any]) -> list[dict[str, str]]:
+                if not self.evaluate_gt:
+                    self.assertNotEqual(data.name, 'evaluation.csv')
                 result = [{**r, 'target': r['G_T_activate'], 'prediction': str(float(r['G_T_activate'])+1),
                            'epistemic_variance': str(int(r['ene_id']) % 7 + .1),
                            'aleatoric_variance': '1', 'predictive_variance': str(int(r['ene_id']) % 7 + 1.1)}
@@ -475,7 +485,11 @@ class MaeWorkerTests(unittest.TestCase):
             self.assertEqual(len(jobs), 3)
             self.assertEqual(len(model_calls), 1 + int(getattr(self, 'protocol_review', False)))
             self.assertEqual(len(set(state['selected_ids'])), 120)
-            self.assertEqual(len(list(seed.glob('round-*/evaluation-summary.json'))), 3)
+            summary_name = 'evaluation-summary.json' if self.evaluate_gt else 'round-summary.json'
+            self.assertEqual(len(list(seed.glob(f'round-*/{summary_name}'))), 3)
+            if not self.evaluate_gt:
+                self.assertFalse(list(root.rglob('evaluation.csv')))
+                self.assertFalse(list(seed.rglob('evaluation.json')))
             feedback = replay_campaign.read(seed / 'round-0001/decision/feedback.json')
             self.assertTrue(feedback['fixed_panel_comparison']['comparable'])
             self.assertEqual(feedback['previous_batch_outcome']['new_valid_label_pairs'], 40)
@@ -484,9 +498,10 @@ class MaeWorkerTests(unittest.TestCase):
                                                         'maximum_sar_jobs': 3})
             self.assertTrue(lifecycle['complete'], lifecycle['failures'])
             self.assertEqual(lifecycle['verified_rounds'], 3)
-            evaluation_file = seed / 'round-0002/evaluation-summary.json'
+            evaluation_file = seed / f'round-0002/{summary_name}'
             original_evaluation = replay_campaign.read(evaluation_file)
-            save(evaluation_file, {**original_evaluation, 'mae': -1})
+            corrupted_field = {'mae': -1} if self.evaluate_gt else {'selected_ids': []}
+            save(evaluation_file, {**original_evaluation, **corrupted_field})
             corrupted = replay_mae_audit.audit_lifecycle({'experiments': [{'root': str(root)}], 'maximum_sar_jobs': 3})
             self.assertFalse(corrupted['complete'])
             self.assertTrue(corrupted['failures'])
@@ -565,6 +580,18 @@ class MaeSuiteTests(unittest.TestCase):
         with patch.object(replay_mae_suite, 'supervise', side_effect=fake_supervise):
             replay_mae_suite.watch(self.root, live=True, allow_submit=True, once=True)
         self.assertEqual(set(started), set(replay_mae_suite.VARIANTS))
+
+    def test_no_gt_suite_reports_completed_rounds_without_metrics(self) -> None:
+        plan = replay_campaign.read(self.root / 'suite.json')
+        plan['evaluate_gt'] = False
+        save(self.root / 'suite.json', plan)
+        save(self.root / 'suite-hash.json', {'sha256': digest(self.root / 'suite.json')})
+        save(self.root / 'autonomous/seed-00/round-0000/round-summary.json',
+             {'seed': 0, 'round_index': 0, 'selected_ids': list(range(40))})
+        result = replay_mae_suite.status(self.root)
+        self.assertEqual(result['states'][0]['completed_rounds'], 1)
+        self.assertEqual(result['completed_evaluations'], 0)
+        self.assertFalse((self.root / 'evaluation-curves.json').exists())
 
 
 if __name__ == '__main__':

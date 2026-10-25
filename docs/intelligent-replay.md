@@ -29,6 +29,21 @@ Every round follows the shared sequence: reveal labels → train/infer within th
 
 ## Run records and archives
 
+Round-by-round campaign and suite requests accept `evaluate_gt` (boolean).
+Set `evaluate_gt = false` when no GT data is available: readiness needs no
+`evaluation` table, preparation stages no GT file, and workers skip GT inference.
+Training, fixed revealed-pair auxiliary feedback, acquisition and pair budgets
+are unchanged. Completed rounds use `round-summary.json`; collection writes
+`sampling-rounds.json`. Pilot gates, recovery and lifecycle audits use these
+operational records without requiring or inventing a GT MAE. Suite reports show
+completed rounds and sampled pairs without GT comparisons.
+
+Omitting the option preserves the established evaluated replay (`true`). When
+enabled, the GT hash and required outputs remain strictly checked. Historical
+frozen configurations and completed results are not rewritten. This option
+removes a reporting dependency; replay still needs its historical selected-label
+oracle and does not become a live chemistry executor.
+
 Suites must explicitly configure `sampling_strategies`. See the sampling package for random and uncertainty methods in the general candidate-selection API. Preserve existing experiment records; current code does not migrate configurations automatically. Strict run checks reject continuation when source, configuration, data, or worker hashes differ. Start new experiments with current SAR backends rather than refreshing hashes in existing runs.
 
 Run status, machine paths, submission receipts, logs, and temporary recovery records belong in `runs/`. Formal results become independent result packages under Git-ignored `reports/` or `artifacts/`, outside source commits. This guide and its related documents maintain reusable protocols; an individual run's actual counts or completion status are not universal experimental constraints.

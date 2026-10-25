@@ -73,6 +73,7 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
         'seeds_per_strategy': 5, 'rounds_per_seed': 40, 'maximum_sar_jobs': len(variants) * 200,
         'maximum_concurrent_sar_jobs': len(variants) * 5, 'pilot_evaluations': 3,
         'evaluation_role': 'evaluation-only; never supplied to agents', 'experiments': [],
+        'evaluate_gt': config.get('evaluate_gt', True),
     }
     if template and template['name'] == replay_core_hours.NAME:
         plan['budget_axis'] = 'core_hours'
@@ -108,7 +109,9 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
             'config_sha256': digest(experiment / 'experiment.json'),
             'initial_pair_ids': [read(s / 'state.json')['selected_ids'] for s in seeds],
             'validation_panels': frozen['validation_panels'],
-            'evaluation_sha256': frozen['evaluation_sha256'],
+            'evaluate_gt': frozen.get('evaluate_gt', True),
+            **({'evaluation_sha256': frozen['evaluation_sha256']}
+               if frozen.get('evaluate_gt', True) else {}),
             'training': frozen['training'], 'source_revision': frozen['source_revision'],
             **({'sar_backend': frozen['sar_backend']} if 'sar_backend' in frozen else {}),
             **({'shared_protocol': {key: frozen[key] for key in (
@@ -125,8 +128,8 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
     for item in plan['experiments'][1:]:
         if item.get('sar_backend') != reference.get('sar_backend'):
             raise ValueError('suite mismatch: sar_backend')
-        for key in ('initial_pair_ids', 'validation_panels', 'evaluation_sha256', 'training', 'source_revision', 'shared_protocol'):
-            if item[key] != reference[key]:
+        for key in ('initial_pair_ids', 'validation_panels', 'evaluate_gt', 'evaluation_sha256', 'training', 'source_revision', 'shared_protocol'):
+            if item.get(key) != reference.get(key):
                 raise ValueError(f'suite mismatch: {key}')
     save(root / 'suite.json', plan)
     save(root / 'suite-hash.json', {'sha256': digest(root / 'suite.json')})
@@ -161,10 +164,13 @@ def status(root: Path) -> dict[str, Any]:
         for seed in sorted(rio.glob(experiment, 'seed-*')):
             state = read(seed / 'state.json')
             points = [read(p) for p in sorted(rio.glob(seed, 'round-*/evaluation-summary.json'))]
+            completed_rounds = len(points) if plan.get('evaluate_gt', True) else len(
+                list(rio.glob(seed, 'round-*/round-summary.json')))
             states.append({'variant': item['variant'], 'seed': state['seed'],
                            'phase': state['phase'], 'round': state['round'],
                            'sampled_pairs': len(state['selected_ids']),
                            'evaluations': len(points), 'external_id': state.get('external_id'),
+                           'completed_rounds': completed_rounds,
                            'last_error': state.get('last_error'),
                            'waiting_for_pilot': state.get('waiting_for_pilot', False)})
             evaluations.extend({'variant': item['variant'], **point} for point in points)
@@ -173,6 +179,14 @@ def status(root: Path) -> dict[str, Any]:
               'blocked': sum(s['phase'] == 'blocked' for s in states),
               'completed_evaluations': len(evaluations), 'maximum_evaluations': plan.get('maximum_sar_jobs', len(plan['experiments']) * 200)}
     save(root / 'status.json', result)
+    if not plan.get('evaluate_gt', True):
+        lines = ['# Sampling progress', '', 'GT evaluation is disabled; no GT error is reported.', '',
+                 '| Strategy | Seed | Phase | Completed rounds | Sampled pairs |',
+                 '| --- | ---: | --- | ---: | ---: |']
+        lines += [f"| {s['variant']} | {s['seed']} | {s['phase']} | {s['completed_rounds']} | {s['sampled_pairs']} |"
+                  for s in states]
+        write_text(root / 'REPORT.md', '\n'.join(lines))
+        return result
     save(root / 'evaluation-curves.json', {'evaluation_role': 'reporting-only', 'points': evaluations})
     if plan.get('budget_axis') == 'core_hours':
         report = replay_core_hours.aggregate(evaluations, [x['variant'] for x in plan['experiments']],

@@ -48,6 +48,15 @@ Optional intelligent variants come from `replay.suite.AGENT_VARIANTS`; current c
 
 ## Historical-label replay
 
+For v1 round campaigns or suites without GT, set `evaluate_gt = false` in the
+new request. Readiness then needs no `evaluation` table; GT is neither staged
+nor inferred. Use `round-summary.json` for completed-round evidence, pilot gates,
+recovery and lifecycle auditing. Collection produces `sampling-rounds.json`;
+reports must not fabricate GT metrics. Feedback still uses only revealed
+labels, including the auxiliary panel drawn from the initial acquired set.
+Omitting the option preserves evaluated replay and strict GT output checks.
+Keep historical frozen requests unchanged; see the [entry-point guide](../../../../docs/intelligent-replay.md).
+
 When explicitly selected, new replay experiments use `python -m tricycle_sampling.replay.suite prepare` and `configs/dpa-unified-sampling-suite.toml`. Existing single experiments recover through `python -m tricycle_sampling.replay.campaign` using their run-local configuration. See [intelligent replay](../../../../docs/intelligent-replay.md). Historical experiment operation records are local research archives, not defaults for new campaigns. Replay does not enter the QM preparing stage above.
 
 Create new trajectories from validated baseline initial sets and **retrain from those sets**, without baseline checkpoints or later baseline selections. Main/independent validation models use requested epochs. Reveal historical labels only for selected pairs round by round; latest GT is exclusively final evaluation. After SAR download/RDKit analysis, the agent writes a formula; `tricycle_sampling.replay.selection.select_round` selects deterministically and records audit evidence before training the trajectory's next model. Generic QM still uses `exploration.round`; replay does not depend back on exploration/tools.

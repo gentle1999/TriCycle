@@ -34,7 +34,8 @@ def test_failed_training_still_publishes_diagnostic_log(tmp_path: Path) -> None:
     assert not (tmp_path / "results/full-fit/refit-input.pt").exists()
 
 
-def test_reused_checkpoint_is_a_reference_and_reconstructed_locally(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('evaluate_gt', [False, True])
+def test_reused_checkpoint_is_a_reference_and_reconstructed_locally(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evaluate_gt: bool) -> None:
     import json
     import os
     import zipfile
@@ -51,13 +52,14 @@ def test_reused_checkpoint_is_a_reference_and_reconstructed_locally(tmp_path: Pa
     (upload / "previous.pt").write_bytes(b"previous weights")
     rows = [{"path_id": "r1", "source_mapped_reaction_id": "r1", "source_row_index": "0",
              "rxn_smiles": "CC.C>>CCC", "G_T_activate": "1", "ene_id": "1", "diene_id": "2", "prod_id": "0"}]
-    for name in ("training.csv", "evaluation.csv"):
+    for name in (("training.csv", "evaluation.csv") if evaluate_gt else ("training.csv",)):
         campaign.write_table(upload / name, rows)
     request = {"input_hashes": {"previous.pt": file_sha256(upload / "previous.pt")},
                "sar_backend": backend, "source_revision": backend["source_revision"],
                "training": {"epochs": 300, "batch_size_paths": 512, "device": "cpu"},
                "round_index": 1, "reuse_checkpoint": True, "need_decision": False,
-               "evaluation_sha256": file_sha256(upload / "evaluation.csv")}
+               "evaluate_gt": evaluate_gt,
+               **({"evaluation_sha256": file_sha256(upload / "evaluation.csv")} if evaluate_gt else {})}
     write_json(upload / "request.json", request)
     write_json(experiment / "experiment.json", {"asset_store": str(tmp_path / "store")})
 
@@ -65,6 +67,7 @@ def test_reused_checkpoint_is_a_reference_and_reconstructed_locally(tmp_path: Pa
         raise AssertionError("Reused model must not be retrained")
 
     def predict(checkpoint: Path, data: Path, out: Path, recipe: dict[str, Any]) -> list[dict[str, str]]:
+        assert evaluate_gt, 'No evaluation call without GT'
         assert checkpoint == upload / "previous.pt"
         result = [{**rows[0], "prediction": "1", "target": "1"}]
         campaign.write_table(out, result)

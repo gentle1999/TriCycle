@@ -262,7 +262,7 @@ def scientific_view(seed: Path) -> Iterator[Path]:
         if store.read("state.json") != (seed / "state.json").read_bytes():
             raise ValueError("Sealed trajectory state changed")
         wanted = {name for name, entry in store.entries.items() if entry["kind"] == "file" and (
-            name == "state.json" or name.endswith(("/evaluation-summary.json", "/result-asset-reference.json"))
+            name == "state.json" or name.endswith(("/evaluation-summary.json", "/round-summary.json", "/result-asset-reference.json"))
             or "/decision/" in name and name.rsplit("/", 1)[-1] in {
                 "task.json", "decision-input.json", "proposal-response.json", "review-response.json",
                 "selection.json", "ACQUISITION.md", "acquisition-summary.json", "response.json"})}

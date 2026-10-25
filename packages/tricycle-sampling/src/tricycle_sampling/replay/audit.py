@@ -165,7 +165,8 @@ def audit_lifecycle(plan: dict[str, Any]) -> dict[str, Any]:
             previous_ids: set[str] = set()
             previous_checkpoint = None
             seen_indices = []
-            for summary in sorted(rio.glob(seed, 'round-*/evaluation-summary.json')):
+            summary_name = 'evaluation-summary.json' if config.get('evaluate_gt', True) else 'round-summary.json'
+            for summary in sorted(rio.glob(seed, f'round-*/{summary_name}')):
                 current = summary.parent
                 try:
                     point = json.loads(rio.read_text(summary))
@@ -182,12 +183,15 @@ def audit_lifecycle(plan: dict[str, Any]) -> dict[str, Any]:
                     if worker['request_sha256'] != digest(request_path):
                         raise ValueError('worker request binding mismatch')
                     check_hashes(current / 'result', worker['outputs'])
-                    evaluation = json.loads(rio.read_text(current / 'result/evaluation.json'))
-                    if evaluation['ground_truth_sha256'] != config['evaluation_sha256']:
-                        raise ValueError('evaluation snapshot mismatch')
-                    for key in ('mae', 'rmse', 'n', 'ground_truth_sha256'):
-                        if point[key] != evaluation[key]:
-                            raise ValueError('evaluation summary differs from frozen worker output')
+                    if request.get('evaluate_gt', True) != config.get('evaluate_gt', True):
+                        raise ValueError('worker evaluation mode differs from experiment')
+                    if config.get('evaluate_gt', True):
+                        evaluation = json.loads(rio.read_text(current / 'result/evaluation.json'))
+                        if evaluation['ground_truth_sha256'] != config['evaluation_sha256']:
+                            raise ValueError('evaluation snapshot mismatch')
+                        for key in ('mae', 'rmse', 'n', 'ground_truth_sha256'):
+                            if point[key] != evaluation[key]:
+                                raise ValueError('evaluation summary differs from frozen worker output')
                     reveal = json.loads(rio.read_text(current / 'reveal.json'))
                     selected = set(reveal['selected_ids'])
                     if not selected <= pool_ids:

@@ -134,21 +134,22 @@ def _run(request_path: Path, work: Path) -> None:
             output / "candidate-predictions.csv",
             recipe,
         )
-    evaluation = predict(
-        checkpoint,
-        root / "evaluation.csv",
-        output / "evaluation-predictions.csv",
-        recipe,
-    )
-    _write_json(
-        output / "evaluation.json",
-        {
-            **metrics(evaluation),
-            "unit": "kcal/mol",
-            "role": "evaluation-only",
-            "ground_truth_sha256": request["evaluation_sha256"],
-        },
-    )
+    if request.get("evaluate_gt", True):
+        evaluation = predict(
+            checkpoint,
+            root / "evaluation.csv",
+            output / "evaluation-predictions.csv",
+            recipe,
+        )
+        _write_json(
+            output / "evaluation.json",
+            {
+                **metrics(evaluation),
+                "unit": "kcal/mol",
+                "role": "evaluation-only",
+                "ground_truth_sha256": request["evaluation_sha256"],
+            },
+        )
     full_elapsed = time.monotonic() - started - pre_update_seconds
     if request["need_decision"]:
         # Split by substrate pair, never by individual reaction path.

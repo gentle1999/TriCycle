@@ -145,6 +145,12 @@ refresh frozen experiment hashes or restart old runs to enable telemetry.
 
 ## Comparison set and sources
 
+V1 round replay accepts `evaluate_gt = false` in campaign/suite requests to
+remove the GT reporting dependency from preparation, workers, result collection,
+pilot launch gates and recovery. Feedback remains restricted to revealed pairs.
+Completed rounds then use `round-summary.json`, with no GT score. Omitted values
+retain the established evaluated replay. See [replay entry points](../../docs/intelligent-replay.md).
+
 
 `LITERATURE_BASELINE_STRATEGIES` defines the following order. Primary references document use in papers from the last five years; implementation records describe adaptations to TriCycle.
 

@@ -166,6 +166,10 @@ def prepare(config_path: Path, directory: Path | None) -> Path:
 
 def _prepare(config_path: Path, directory: Path | None, input_root: Path) -> Path:
     config = tomllib.loads(rio.read_text(config_path))
+    evaluate_gt = config.get("evaluate_gt", True)
+    if type(evaluate_gt) is not bool:
+        raise ValueError("evaluate_gt must be a boolean")
+    config["evaluate_gt"] = evaluate_gt
     if "acquisition_policy" in config:
         raise ValueError("acquisition_policy is no longer supported; prepare a new run with decision_protocol")
     from .runtime_records import source_hashes
@@ -207,10 +211,11 @@ def _prepare(config_path: Path, directory: Path | None, input_root: Path) -> Pat
         raise ValueError("expected the baseline 1600-pair space")
     for name in ("pair-pool.csv", "project-labels.csv"):
         rio.copyfile(common / name, private / name)
-    evaluation = Path(readiness["evaluation"]["ground_truth_path"])
-    if digest(evaluation) != readiness["evaluation"]["ground_truth_sha256"]:
-        raise ValueError("ground truth snapshot changed")
-    rio.copyfile(evaluation, private / "evaluation.csv")
+    if evaluate_gt:
+        evaluation = Path(readiness["evaluation"]["ground_truth_path"])
+        if digest(evaluation) != readiness["evaluation"]["ground_truth_sha256"]:
+            raise ValueError("ground truth snapshot changed")
+        rio.copyfile(evaluation, private / "evaluation.csv")
     assets = input_root / "assets"
     rio.mkdir(assets)
     sar_backend = stage_sar_runtime(assets, config.get("rxnresid"))
@@ -320,7 +325,7 @@ def _prepare(config_path: Path, directory: Path | None, input_root: Path) -> Pat
             "batch_size": 40,
             "baseline_training_epochs": baseline_epochs,
             "training": {"epochs": training_epochs, "batch_size_paths": 512, "device": "auto"},
-            "evaluation_sha256": digest(private / "evaluation.csv"),
+            **({"evaluation_sha256": digest(private / "evaluation.csv")} if evaluate_gt else {}),
             "source_revision": model_revision,
             "sar_backend": sar_backend,
             "initialization": "from-scratch; previous checkpoint only from same new trajectory",
@@ -362,7 +367,8 @@ def _stage_round(root: Path, seed_dir: Path, state: dict[str, Any], config: dict
     private = resolve_tree(references["private"])
     store = Path(config["asset_store"])
     fixed: dict[str, Any] = {"schema": "tricycle.asset-input/v1", "trees": [references["assets"]],
-             "files": {"evaluation.csv": put_file(private / "evaluation.csv", store)}}
+             "files": {"evaluation.csv": put_file(private / "evaluation.csv", store)}
+             if config.get("evaluate_gt", True) else {}}
     selected = set(state["selected_ids"])
     pool = table(private / "pair-pool.csv")
     if not selected.issubset({r["pair_id"] for r in pool}) or len(selected) != 40 * (
@@ -392,7 +398,9 @@ def _stage_round(root: Path, seed_dir: Path, state: dict[str, Any], config: dict
         "training": config["training"],
         "source_revision": config["source_revision"],
         **({"sar_backend": config["sar_backend"]} if "sar_backend" in config else {}),
-        "evaluation_sha256": config["evaluation_sha256"],
+        "evaluate_gt": config.get("evaluate_gt", True),
+        **({"evaluation_sha256": config["evaluation_sha256"]}
+           if config.get("evaluate_gt", True) else {}),
         "reuse_checkpoint": bool(state["round"] and not new_labels),
         "need_decision": state["round"] + 1 < config["round_count"],
         "input_hashes": {**config["assets_hashes"],
@@ -527,7 +535,9 @@ def extract_result(current: Path, download_directory: Path | None = None) -> Pat
     report = read(reports[0])
     if report["request_sha256"] != digest(input_file(current, "request.json")):
         raise ValueError("worker result belongs to a different request")
-    required = {"checkpoint.pt", "evaluation.json", "evaluation-predictions.csv"}
+    required = {"checkpoint.pt"}
+    if read(input_file(current, "request.json")).get("evaluate_gt", True):
+        required |= {"evaluation.json", "evaluation-predictions.csv"}
     if read(input_file(current, "request.json"))["need_decision"]:
         required |= {
             "model-metrics.json",
@@ -1265,7 +1275,8 @@ def tick(
             raise ValueError("frozen experiment configuration changed")
         pilot_rounds = int(config.get("rollout", {}).get("pilot_evaluations", 0))
         if pilot_rounds and state["seed"] != 0:
-            pilot_ready = rio.exists(root / "seed-00" / f"round-{pilot_rounds-1:04d}" / "evaluation-summary.json")
+            summary_name = "evaluation-summary.json" if config.get("evaluate_gt", True) else "round-summary.json"
+            pilot_ready = rio.exists(root / "seed-00" / f"round-{pilot_rounds-1:04d}" / summary_name)
             if not pilot_ready:
                 if not state.get("waiting_for_pilot"):
                     state["waiting_for_pilot"] = True
@@ -1354,11 +1365,14 @@ def tick(
                         "SAR worker failed; partial artifacts downloaded for diagnosis"
                     )
                 extract_result(current, download_work if rio.location(current) and not rio.exists(saved_download) else None)
-                evaluation = read(current / "result/evaluation.json")
-                if evaluation["ground_truth_sha256"] != config["evaluation_sha256"]:
-                    raise ValueError("evaluation snapshot mismatch")
+                evaluation = {}
+                if config.get("evaluate_gt", True):
+                    evaluation = read(current / "result/evaluation.json")
+                    if evaluation["ground_truth_sha256"] != config["evaluation_sha256"]:
+                        raise ValueError("evaluation snapshot mismatch")
                 save(
-                    current / "evaluation-summary.json",
+                    current / ("evaluation-summary.json" if config.get("evaluate_gt", True)
+                               else "round-summary.json"),
                     {
                         **evaluation,
                         **read(current / "reveal.json"),
@@ -1564,8 +1578,10 @@ def main() -> None:
                     state.update({"failures": 0, "next_check": 0})
                     save_state(seed_dir, state)
     elif args.action == "collect":
-        rows = [read(p) for p in sorted(rio.glob(root, "seed-*/round-*/evaluation-summary.json"))]
-        save(root / "evaluation-curves.json", {"rounds": rows})
+        evaluate_gt = read(root / "experiment.json").get("evaluate_gt", True)
+        summary_name = "evaluation-summary.json" if evaluate_gt else "round-summary.json"
+        rows = [read(p) for p in sorted(rio.glob(root, f"seed-*/round-*/{summary_name}"))]
+        save(root / ("evaluation-curves.json" if evaluate_gt else "sampling-rounds.json"), {"rounds": rows})
         print(f"collected {len(rows)} completed rounds")
     else:
         supervise(root, live=args.live, allow_submit=args.allow_submit, once=args.action == "tick")
