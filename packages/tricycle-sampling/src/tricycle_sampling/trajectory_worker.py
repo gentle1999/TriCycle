@@ -659,6 +659,7 @@ def run_trajectory(request_path: Path) -> dict[str, object]:
                 device=str(trajectory["training_device"]),
                 mixed_precision=str(trajectory["training_mixed_precision"]),
                 seed=fixed_seed,
+                hyperparameters=trajectory.get("training_hyperparameters"),
             )
             train_output = round_dir / "train-output"
             train_options = {

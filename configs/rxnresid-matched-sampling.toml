@@ -47,8 +47,5 @@ image = "registry.dp.tech/dptech/dp/native/prod-23278/dl:260828"
 max_run_time = ""
 
 [training]
-# Shared epoch budget for initial fits and checkpoint refits in every round.
-epochs = 300
-batch_size_paths = 512
-device = "auto"
-mixed_precision = "no"
+# Defaults come from the packaged rxnresid-sampling-training.toml profile.
+# Preparation freezes the complete recipe for initial fits and checkpoint refits.

@@ -36,6 +36,13 @@ Prefer `get_backend`, `tricycle_sar.preparation`, and `python -m tricycle_sar`; 
 
 Sampling reuses backend `training_command`, `refit_command`, and `inference_command`; data/checkpoint updates use `tricycle_sar.rxnresid`. Stage validated source archives and original environment entry points with `tricycle_sar.sampling_runtime.stage`, then `verify` before execution. Do not fall back to historical readiness versions.
 
+New sampling preparations resolve `rxnresid.sampling_training_recipe` from the
+packaged sampling profile and freeze all values, including `hyperparameters`.
+Workers consume the frozen recipe; native refits inherit their own initial model's
+loss/optimizer settings. The independent CV profile does not configure sampling.
+See the [training recipe contract](../../../packages/tricycle-sar/README.md#rxnresid-fixed-five-fold-profile-and-hyperparameter-trials)
+for supported overrides. Profile changes require new trajectories.
+
 Training, sampling, and demos share current backends. `python -m tricycle_sar.preparation.environment --group-config /path/to/group.toml` explicitly binds project/group and generates uploadable inputs. `results prepare` reuses existing data with current methods in a new directory; verification independently recomputes recorded scientific results. Core owns shared metrics/I/O/hashing; `tricycle_sar.predictions` owns prediction validation and substrate-pair aggregation.
 
 Generic RxnResid train/refit/infer accepts native configuration/CSV/checkpoints independently of data source; reaction-db is optional. Sampling/five-fold columns, grouping, and aggregation remain experiment-specific.

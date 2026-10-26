@@ -91,12 +91,16 @@ def test_prepare_and_stage_without_gt_only_delivers_acquired_labels(tmp_path, mo
         "experiment_id": "no-gt", "asset_store": str(tmp_path / "store"),
         "resource_allocation": {"cpu_cores": 1, "gpu_count": 1}, "evaluate_gt": False,
     }, p)
+    from tricycle_sar.rxnresid import sampling_training_recipe
+    assert config['training'] == sampling_training_recipe()
+    assert config['reference_training'] == reference['training']
     assert "evaluation" not in config["data_paths"]
     assert "evaluation.csv" not in config["data_files"]
     replay.verify(root)
     state = replay.read(root / "seed-00/state.json")
     current = replay.stage_round(root, state, config)
     request = replay.read(input_file(current, "request.json"))
+    assert request['training'] == config['training']
     assert "evaluation.csv" not in request["input_hashes"]
     training = replay.rows(input_file(current, "training.csv"))
     monitor = replay.rows(input_file(current, "monitor.csv"))

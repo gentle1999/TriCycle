@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+def sampling_training_recipe(overrides: Mapping[str, Any] | None = ...) -> dict[str, Any]: ...
 def load_base_config(source_directory: Path) -> dict[str, Any]: ...
 def write_round_config(
     path: Path,
@@ -19,6 +20,7 @@ def write_round_config(
     device: str,
     mixed_precision: str,
     seed: int,
+    hyperparameters: Mapping[str, Any] | None = ...,
 ) -> None: ...
 def write_all_train_manifest(training_csv: Path, manifest_path: Path) -> int: ...
 def prepare_refit_checkpoint(

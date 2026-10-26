@@ -46,6 +46,14 @@ Authorized execution uses Bohr/internal adapters; prepare/check has no external 
 
 ## Authorized hyperparameter tuning
 
+For sampling-specific speed/accuracy comparisons, use the SAR README's
+`tricycle_sar.preparation.sampling_smoke` entry point, then the ordinary Bohr
+batch prepare/submit/status/download lifecycle. It binds revealed DPA partitions
+and the fixed best profile, compares reduced epochs and training batch sizes,
+and tests both initial training and checkpoint refit. Keep GT outside tuning.
+Report proxy MAE alongside measured runtime and preserve all trial results;
+do not silently promote the smoke winner into running campaigns.
+
 For explicitly authorized RxnResid tuning, `tricycle_sar.preparation.additional`
 accepts `--hyperparameters` with a flat TOML table (Python: `hyperparameters`).
 The validated values are recorded in `task_defaults.rxnresid_hyperparameters`

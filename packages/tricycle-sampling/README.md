@@ -306,6 +306,15 @@ Selection itself connects to no database, Bohr, or model service. The applicatio
 
 New experiment configurations are the [round-by-round unified suite](../../configs/dpa-unified-sampling-suite.toml) and [complete worker trajectory](../../configs/rxnresid-matched-sampling.toml). Existing results and checkpoints remain intact. Reruns use current implementation in new runs, without migrating by refreshing old hashes.
 
+New RxnResid trajectories resolve the shared SAR
+[sampling training profile](../tricycle-sar/src/tricycle_sar/assets/rxnresid-sampling-training.toml).
+Both the replay suite and complete-trajectory preparation freeze its full recipe,
+including loss and optimizer values. v2 resolves the same profile (or explicit
+request `training` overrides) and records the reference's old training values
+separately for comparison. Workers do not replace frozen values with defaults;
+native refits inherit their own trajectory's checkpoint configuration. Acquisition
+batch size counts substrate pairs independently of the training path batch size.
+
 ## Agent-authored acquisition and custom strategies
 
 `agent-authored-acquisition` accepts `metadata.agent_acquisition` and executes authored expressions in a safe numerical DSL. Upstream callers invoke models and prepare structural evidence. Supported contracts are `tricycle.agent-acquisition/v1` and the MAE protocol's `v2`, each with its own input constraints. v1 requires formulas combining novelty, model quality, sampling distribution, and cost. v2 allows evidence-based signal selection; its cost expression must remain a verifiable positive estimate but need not penalize the score.

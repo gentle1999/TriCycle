@@ -293,6 +293,9 @@ def test_matched_suite_freezes_all_non_strategy_inputs(tmp_path: Path) -> None:
         for request in requests
     ]
     assert all(request == normalized[0] for request in normalized)
+    from tricycle_sar.rxnresid import sampling_training_recipe
+    assert all(request['training'] == sampling_training_recipe() for request in requests)
+    assert plan['epochs'] == sampling_training_recipe()['epochs']
     assert len({x["sampling_protocol"]["doi"] for x in plan["experiments"]}) == 5
 
 

@@ -1,7 +1,7 @@
 """Shared native RxnResid data and checkpoint adapters.
 
-The caller supplies its task's data/splits and training budget. Model architecture,
-losses and optimizer defaults remain those of the pinned upstream source.
+The caller supplies its task's data/splits and frozen training recipe. Unspecified
+model settings remain those of the pinned upstream source.
 """
 
 from __future__ import annotations
@@ -11,6 +11,35 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+
+def sampling_training_recipe(overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve new sampling tasks only; workers consume their frozen recipe."""
+    import math
+    import tomllib
+
+    recipe = tomllib.loads(
+        (Path(__file__).parent / "assets/rxnresid-sampling-training.toml").read_text()
+    )
+    if overrides is not None and not isinstance(overrides, Mapping):
+        raise ValueError("Sampling training must be a mapping")
+    values = dict(overrides or {})
+    if set(values) - recipe.keys():
+        raise ValueError("Unknown sampling training field")
+    recipe.update(values)
+    for key in ("epochs", "batch_size_paths"):
+        if type(recipe[key]) is not int or recipe[key] < 1:
+            raise ValueError(f"Invalid sampling training {key}")
+    parameters = recipe["hyperparameters"]
+    allowed = {"loss_evidential", "learning_rate", "component_learning_rate", "patience"}
+    if not isinstance(parameters, dict) or set(parameters) - allowed:
+        raise ValueError("Unsupported sampling hyperparameters; native refit schedule is fixed")
+    for key, value in parameters.items():
+        if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                or (key != "loss_evidential" and value == 0)
+                or (key == "patience" and type(value) is not int)):
+            raise ValueError(f"Invalid sampling hyperparameter: {key}")
+    return copy.deepcopy(recipe)
 
 
 def load_base_config(source_directory: Path) -> dict[str, Any]:
@@ -39,10 +68,17 @@ def write_round_config(
     device: str,
     mixed_precision: str,
     seed: int,
+    hyperparameters: Mapping[str, Any] | None = None,
 ) -> None:
     import yaml  # pyright: ignore[reportMissingImports, reportMissingModuleSource]  # isort: skip
 
     config = copy.deepcopy(dict(base_config))
+    if hyperparameters:
+        from tricycle_sar.backends.complete_runner import rxnresid_hyperparameters
+
+        config, refit_arguments = rxnresid_hyperparameters(config, dict(hyperparameters))
+        if refit_arguments:
+            raise ValueError("Sampling preserves the native checkpoint refit schedule")
     data = config.setdefault("data", {})
     training = config.setdefault("training", {})
     if not isinstance(data, dict) or not isinstance(training, dict):
@@ -178,6 +214,7 @@ def fit_all_revealed(
         device=recipe["device"],
         mixed_precision=recipe.get("mixed_precision", "no"),
         seed=recipe.get("seed", 42),
+        hyperparameters=recipe.get("hyperparameters"),
     )
     backend = get_backend("rxnresid")
     options = {

@@ -139,6 +139,11 @@ def test_native_cpu_ledger_is_pinned_and_resolved_without_row_summation(tmp_path
                       f'[dataset]\nfrozen_space_config={json.dumps(str(pin))}\n')
     spec = load_experiment_spec(config)
     assert spec.cost_column == "substrate_pair_total_cpu_time_hours"
+    from tricycle_sar.rxnresid import sampling_training_recipe
+    recipe = sampling_training_recipe()
+    assert spec.training_epochs == recipe['epochs']
+    assert spec.training_batch_size_paths == recipe['batch_size_paths']
+    assert spec.training_hyperparameters == recipe['hyperparameters']
     assert spec.cost_unit == "core_hours"
     assert next(p for p in spec.projects if p.name == "autode").resources == frozen / resource
     (frozen / resource).write_text("changed cost evidence")

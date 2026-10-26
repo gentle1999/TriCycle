@@ -164,8 +164,11 @@ monitor error. There is no confirmation panel or target-attainment hypothesis te
 
 The first model trains from scratch on the original initial set. Later updates
 reuse only that trajectory's previous checkpoint, following the same pinned SAR
-backend, environment, training epochs, path batch size and model seed as the
-reference experiment. Every selected pair is paid even when it yields no labels.
+backend, environment and model seed as the reference experiment. New preparation
+resolves the shared SAR sampling training profile, with optional request `training`
+overrides, and freezes it separately from `reference_training`. Match those recipes
+when comparing acquisition strategies; an old reference is not evidence that the
+new trajectory uses its training hyperparameters. Every selected pair is paid even when it yields no labels.
 A batch without labels reuses the checkpoint, except the final update that releases
 monitor labels. Initial model and monitoring costs are included from the first
 trajectory point, making this extra information visible in comparisons.

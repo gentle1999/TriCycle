@@ -361,6 +361,39 @@ initial sets, with historical predictions and source bindings preserved.
 
 ### RxnResid fixed five-fold profile and hyperparameter trials
 
+New RxnResid sampling tasks resolve the separate
+[sampling profile](src/tricycle_sar/assets/rxnresid-sampling-training.toml) through
+`rxnresid.sampling_training_recipe`. Complete trajectories, v1 replay suites and
+v2 preparation freeze the resolved recipe into each new experiment. `[training]`
+can override epochs, path batch size, device and mixed precision;
+`[training.hyperparameters]` replaces the profile's loss/optimizer/patience table
+(an explicit empty table retains upstream defaults). Unsupported keys fail
+preparation. Workers apply only frozen values, never re-resolve current defaults.
+Initial models receive the full configuration; subsequent native refits inherit
+their own trajectory's checkpoint settings and retain the upstream refit learning
+rate factor. All-revealed training uses the fixed epoch budget without a validation
+early-stop panel. Changing this profile requires new trajectories, not resuming
+old checkpoints with a different recipe. The CV profile is independent.
+
+For an explicitly authorized sampling speed/accuracy smoke, use
+`python -m tricycle_sar.preparation.sampling_smoke --dataset <revealed-DPA.csv>
+--dataset-sha256 <hash> --out-dir <new-prepared-dir> --project-id <id>
+--job-group-name <shared-group>`. Preparation is local only. Its Bohr request
+contains three workers in one group, comparing the fixed CV profile at training
+batch sizes 128/256/512 and 150/300 epochs, plus the original 512/300 recipe.
+Explicit follow-up grids use `--batch-sizes`, `--epoch-budgets` and
+`--omit-original-control`; retain the same frozen partitions and original control.
+All other profile values remain fixed; the native checkpoint refit schedule is
+unchanged. Each case performs from-scratch training followed by a 40-pair refit.
+The seeded monitor is drawn from already revealed DPA pairs and excluded from
+both training sets. No GT file is prepared or used. Defaults model 800 initially
+revealed labeled pairs, including 160 monitor pairs; this is a development smoke,
+not a complete acquisition trajectory or an early-pool performance guarantee.
+Results retain proxy predictions, effective configurations, logs, train/refit
+wall time, and sampled GPU memory (not an exact allocator peak). Initialization
+time remains separate in the worker log. A smoke does not promote sampling
+defaults or modify previous runs.
+
 With explicit tuning authorization, `preparation.additional.prepare` accepts
 `hyperparameters` (CLI: `--hyperparameters /path/to/flat-table.toml`). The task
 records these values under `rxnresid_hyperparameters`; frozen task hashes bind

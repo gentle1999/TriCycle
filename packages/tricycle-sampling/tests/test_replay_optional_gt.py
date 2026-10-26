@@ -50,6 +50,9 @@ def test_prepare_without_gt_readiness_and_stage_selected_labels(tmp_path, monkey
     dump_toml(tmp_path / 'request.toml', config)
     root = campaign.prepare(tmp_path / 'request.toml', tmp_path / 'run')
     frozen = campaign.read(root / 'experiment.json')
+    from tricycle_sar.rxnresid import sampling_training_recipe
+    assert frozen['training'] == sampling_training_recipe()
+    assert frozen['baseline_training_epochs'] == 300
     private = resolve_tree(frozen['asset_references']['private'])
     assert (private / 'evaluation.csv').exists() == evaluate_gt
     assert ('evaluation_sha256' in frozen) == evaluate_gt
@@ -57,6 +60,7 @@ def test_prepare_without_gt_readiness_and_stage_selected_labels(tmp_path, monkey
     current = campaign.stage_round(root, root / 'seed-00', state, frozen)
     from tricycle_sampling.replay.inputs import input_file
     request = campaign.read(input_file(current, 'request.json'))
+    assert request['training'] == frozen['training']
     assert ('evaluation.csv' in request['input_hashes']) == evaluate_gt
     assert ('evaluation_sha256' in request) == evaluate_gt
     training = campaign.table(input_file(current, 'training.csv'))

@@ -40,6 +40,7 @@ from tricycle_core.record_io import dump_toml
 from tricycle_core.record_io import file_sha256 as digest
 from tricycle_core.record_io import write_json as save
 from tricycle_sar.predictions import aggregate_pairs
+from tricycle_sar.rxnresid import sampling_training_recipe
 from tricycle_sar.sampling_runtime import stage as stage_sar_runtime
 from tricycle_sar.sampling_runtime import worker_launcher
 
@@ -313,16 +314,14 @@ def _prepare(config_path: Path, directory: Path | None, input_root: Path) -> Pat
     if len(epochs) != 1:
         raise ValueError("baseline recipes disagree")
     baseline_epochs = epochs.pop()
-    training_epochs = int(config.get("training", {}).get("epochs", baseline_epochs))
-    if training_epochs < 1:
-        raise ValueError("training epochs must be positive")
+    training = sampling_training_recipe(config.get("training"))
     config.update(
         {
             "schema": "tricycle.intelligent-replay/v1",
             "round_count": 40,
             "batch_size": 40,
             "baseline_training_epochs": baseline_epochs,
-            "training": {"epochs": training_epochs, "batch_size_paths": 512, "device": "auto"},
+            "training": training,
             **({"evaluation_sha256": digest(private / "evaluation.csv")} if evaluate_gt else {}),
             "source_revision": model_revision,
             "sar_backend": sar_backend,

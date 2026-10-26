@@ -39,6 +39,7 @@ _ENVIRONMENT_FILES = (
     ),
 )
 _API_FILES = (
+    "assets/rxnresid-sampling-training.toml",
     "commands.py",
     "rxnresid.py",
     "predictions.py",

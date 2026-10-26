@@ -24,7 +24,7 @@ import shutil
 import tomllib
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ from tricycle_core.io import file_sha256 as _sha256
 from tricycle_core.io import write_delimited, write_json
 from tricycle_core.toml import dump_toml as _write_toml
 from tricycle_sar import get_backend, load_model_asset
+from tricycle_sar.rxnresid import sampling_training_recipe
 from tricycle_sar.sampling_runtime import worker_launcher as _worker_launcher
 
 REPO_ROOT = Path.cwd().resolve()
@@ -110,6 +111,7 @@ class ExperimentSpec:
     fingerprint_bits: int = PAIR_FINGERPRINT_BITS
     fixed_seed: int = 42
     frozen_space_config: Path | None = None
+    training_hyperparameters: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,7 +458,7 @@ def load_experiment_spec(config_path: Path, *, repo_root: Path | None = None) ->
     dataset = raw.get("dataset", {})
     rxnresid = raw.get("rxnresid", {})
     bohr = raw.get("bohr", {})
-    training = raw.get("training", {})
+    training = sampling_training_recipe(raw.get("training"))
     if not isinstance(dataset, Mapping) or not isinstance(rxnresid, Mapping):
         raise ValueError("[dataset] and [rxnresid] must be TOML tables")
     if not isinstance(bohr, Mapping) or not isinstance(training, Mapping):
@@ -568,10 +570,11 @@ def load_experiment_spec(config_path: Path, *, repo_root: Path | None = None) ->
         uncertainty_aggregation=uncertainty_aggregation,
         cost_column=str(raw.get("cost_column", "substrate_pair_total_cpu_time_hours")),
         cost_unit=str(raw.get("cost_unit", "core_hours")),
-        training_epochs=int(training.get("epochs", 300)),
-        training_batch_size_paths=int(training.get("batch_size_paths", 512)),
-        training_device=str(training.get("device", "auto")),
-        training_mixed_precision=str(training.get("mixed_precision", "no")),
+        training_epochs=training["epochs"],
+        training_batch_size_paths=training["batch_size_paths"],
+        training_device=str(training["device"]),
+        training_mixed_precision=str(training["mixed_precision"]),
+        training_hyperparameters=training["hyperparameters"],
         persist_predictions=bool(raw.get("persist_round_predictions", True)),
         diversity_weight=diversity_weight,
         fingerprint_bits=fingerprint_bits,
@@ -861,6 +864,7 @@ def prepare_experiment(
                         "training_batch_size_paths": spec.training_batch_size_paths,
                         "training_device": spec.training_device,
                         "training_mixed_precision": spec.training_mixed_precision,
+                        "training_hyperparameters": spec.training_hyperparameters,
                         "persist_round_predictions": spec.persist_predictions,
                     },
                 )

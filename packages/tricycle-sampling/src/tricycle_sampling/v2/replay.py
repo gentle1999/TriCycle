@@ -20,6 +20,7 @@ from typing import Any
 
 from tricycle_core.asset_store import put_file, put_tree, resolve_tree
 from tricycle_core.io import file_sha256, write_delimited, write_json
+from tricycle_sar.rxnresid import sampling_training_recipe
 from tricycle_sar.sampling_runtime import stage, worker_launcher
 
 from tricycle_sampling.experiment import reactant_structure_features
@@ -72,9 +73,9 @@ def costs(path: Path, project: str, selected: set[str]) -> dict[str, float]:
 
 
 def prepare(root: Path, request: dict[str, Any], policy: Policy) -> dict[str, Any]:
-    """Local preparation only; preserve the reference SAR recipe and initial sets."""
+    """Freeze current training parameters and preserve reference source/initial sets."""
     require(
-        set(request) - {"evaluate_gt"}
+        set(request) - {"evaluate_gt", "training"}
         == {
             "reference_experiment",
             "input_cost_ledger",
@@ -189,7 +190,8 @@ exit "$result"
         },
         "sar_backend": backend,
         "source_revision": reference["source_revision"],
-        "training": reference["training"],
+        "training": sampling_training_recipe(request.get("training")),
+        "reference_training": reference["training"],
         "fixed_seed": reference["fixed_seed"],
         "bohr": {k: v for k, v in reference["bohr"].items() if k != "shared_group_dir"},
         "source_hashes": source_hashes(),

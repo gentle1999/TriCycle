@@ -18,6 +18,7 @@ from tricycle_core import timestamped_run_directory
 from tricycle_core.record_io import dump_toml
 from tricycle_core.record_io import file_sha256 as digest
 from tricycle_core.record_io import write_json as save
+from tricycle_sar.rxnresid import sampling_training_recipe
 
 from tricycle_sampling.experiment import EXPERIMENT_SAMPLING_SCHEMA
 from tricycle_sampling.protocols import LITERATURE_BASELINE_STRATEGIES, get_baseline_protocol
@@ -61,6 +62,7 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
         raise ValueError('sampling_strategies must be unique registered literature or agent strategies')
     config['sampling_experiment'] = EXPERIMENT_SAMPLING_SCHEMA
     template = replay_mae.settings(config)
+    training = sampling_training_recipe(config.get('training'))
     config.pop('decision_protocol', None)
     if config.get('acquisition_policy'):
         raise ValueError('MAE suite cannot use a controller cost penalty')
@@ -69,7 +71,7 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
     execution_id = suite_id + '-' + hashlib.sha256(str(root).encode()).hexdigest()[:10]
     plan: dict[str, Any] = {
         'schema': 'tricycle.mae-suite/v1', 'suite_id': suite_id, 'execution_id': execution_id,
-        'objective': replay_core_hours.objective(template), 'epochs': 300,
+        'objective': replay_core_hours.objective(template), 'epochs': training['epochs'],
         'seeds_per_strategy': 5, 'rounds_per_seed': 40, 'maximum_sar_jobs': len(variants) * 200,
         'maximum_concurrent_sar_jobs': len(variants) * 5, 'pilot_evaluations': 3,
         'evaluation_role': 'evaluation-only; never supplied to agents', 'experiments': [],
@@ -78,7 +80,7 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
     if template and template['name'] == replay_core_hours.NAME:
         plan['budget_axis'] = 'core_hours'
         plan['evaluation_budgets_core_hours'] = template['evaluation_budgets_core_hours']
-    config['training'] = {'epochs': 300}
+    config['training'] = training
     config['rollout'] = {'pilot_evaluations': 3}
     config['bohr']['shared_group_dir'] = str(root / 'shared-bohr')
     config['bohr']['job_group_name'] = execution_id

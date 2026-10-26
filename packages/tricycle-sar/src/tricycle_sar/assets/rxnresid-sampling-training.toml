@@ -1,0 +1,12 @@
+# Current sampling profile, resolved and frozen during preparation only.
+# Initial training and each cumulative checkpoint refit share this epoch budget.
+epochs = 450
+batch_size_paths = 512
+device = "auto"
+mixed_precision = "no"
+
+[hyperparameters]
+loss_evidential = 0.1
+learning_rate = 0.0003
+component_learning_rate = 0.0006
+patience = 250

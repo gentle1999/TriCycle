@@ -34,4 +34,4 @@ max_run_time = 1440
 max_reschedule_times = 2
 
 [training]
-epochs = 300
+# Resolve and freeze the packaged rxnresid-sampling-training.toml profile.

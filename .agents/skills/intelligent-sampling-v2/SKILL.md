@@ -27,6 +27,10 @@ prepare an explicit request and policy locally, inspect all five initial workers
 then use `watch --live --allow-submit` only within user submission authorization.
 All seeds and later rounds share one job group. Preserve the reference SAR
 backend, environment and initial sampling sets unless their change is authorized.
+New preparation freezes the packaged SAR sampling training profile; optional
+request `training` overrides follow the [SAR recipe contract](../../../packages/tricycle-sar/README.md#rxnresid-fixed-five-fold-profile-and-hyperparameter-trials).
+Inspect `training` and `reference_training` before comparing with an older reference.
+Continue existing runs with their frozen recipe and their own checkpoints.
 Use the generated service specification for persistent authorized continuation.
 Inspect receipt and remote status before retrying any uncertain submission.
 
