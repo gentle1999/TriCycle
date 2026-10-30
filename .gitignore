@@ -14,6 +14,11 @@ dist/
 .env
 .env.local
 .reaction-db-caddy-root.crt
+# Host-specific NAS configuration, launchd bindings, and rclone credentials.
+# Reusable watchdog code, tests, and configuration documentation stay tracked.
+/configs/nas/
+/configs/nas-*.local.*
+/configs/rclone*.conf
 
 # Agent run state and generated artifacts
 .tricycle/

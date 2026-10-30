@@ -94,6 +94,46 @@ application locks to work around an incompatible mount.
 Use a fresh temporary probe outside the run ledger and verify uploaded bytes
 through an independent remote read, rather than reading only from the cache.
 
+## macOS mount watchdog
+
+The optional host tool `tools/nas_mount_watchdog.py --config <host-json>` runs one
+bounded check. Install a copy in a stable host-local executable directory and
+schedule it with a separate launchd `LaunchAgent` using `RunAtLoad` and a
+60-second `StartInterval`. Retain `KeepAlive=true` on the original mount service;
+the companion checks filesystem and remote health beyond process liveness.
+
+The host JSON supplies `mount_label`, `mount_plist`, `mountpoint`, `rclone`,
+`rclone_config`, `remote` (including its trailing colon), `probe_relative`,
+`cache_metadata`, and a local `state_dir`. Credentials remain in the existing
+rclone configuration. Use an established storage directory as the probe, not
+an individual historical run that might have been archived. No probe writes
+run records. `probe_timeout_seconds` defaults to 30 seconds to tolerate slow
+NFS directory enumeration; exit code and elapsed time are retained. The probe
+subprocess has a deadline; a kernel-blocked probe is
+recorded and later checks wait for it to exit instead of spawning more probes.
+
+Keep actual host JSON and launchd plists outside the checkout or under the
+Git-ignored `configs/nas/` directory. Local `configs/nas-*.local.*` files and
+`configs/rclone*.conf` are also ignored. Host installation receipts, status,
+locks, and logs belong under `.tricycle/run-storage/`, which is already ignored.
+Commit the reusable watchdog and tests, not a particular machine's mount labels,
+paths, credentials, or installed service configuration.
+
+Recovery requires three consecutive failed checks, a reachable remote, no dirty
+or unparseable VFS metadata, and a ten-minute recovery cooldown. It uses only a
+normal unmount and SIGTERM of the configured mount service; busy unmounts block
+recovery. The existing service then restarts through launchd. If the service is
+absent, the watchdog can bootstrap its existing plist; an empty local unmounted
+directory is made read-only before startup. It never force-unmounts, deletes the
+VFS cache, changes remote permissions, or restarts experiment supervisors.
+
+`status.json` records the latest result, failure count, remote/mount read status,
+and dirty-cache count. Logs report state transitions only. Pending uploads block
+automatic recovery and require resolving the underlying upload failure while
+retaining the cache. A successful listing does not prove every historical path
+exists: compare missing paths against an independent remote listing before
+diagnosing a mount failure.
+
 ## Historical archives and portability
 
 Existing `.tar.zst` files remain archives. A symbolic link and VFS cache do not
