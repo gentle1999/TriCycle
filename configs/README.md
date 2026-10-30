@@ -10,6 +10,8 @@ This directory maintains current request examples, experimental protocols, and d
 | Full-trajectory workers for the five baselines | `rxnresid-matched-sampling.toml` |
 | Four-pool database export | `database-sampling-pools.toml` |
 | Current frozen data space | `frozen-sampling-space.toml`; maintain this single current pin |
+| Prospective ZINC target-space generation | `zinc-instock-local-screening.toml` → `zinc-substrate-classification.toml` → `zinc-heavy-atom-truncation.toml` → `zinc-stratified-maxmin-selection.toml`; see [generation and handoff](../docs/zinc-target-space.md) |
+| Frozen ZINC selection binding and independent enumeration audit | `da-product-enumeration-audit.toml`; selected asset path and freeze hash, separate from the database snapshot |
 | SAR five-fold benchmarks and current backend references | `example-sar-benchmark.toml`, `sar-training-protocols.lock.json` |
 | SAR scheduling and read-only image inventory | `example-sar-bohr-group.toml`, `example-sar-inventory.toml` |
 | Reporting subagent and retry policy for blocked-trajectory email | `example-trajectory-alerts.toml`; SMTP routing and credentials use `.env.example` variables |

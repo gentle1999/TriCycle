@@ -13,9 +13,10 @@ def fixture_scan(tmp_path: Path) -> Path:
     source = tmp_path / 'source'
     source.mkdir()
     smiles = ['not-a-smiles', 'C=CBr', 'C=C[NH3+]', '[CH]=C', 'CCO', 'c1ccccc1',
-              'C=CC(CC=C)CCC=C', 'C=C/C=C/C=C/C=C/F', 'C=CCCC', 'C=CC(C)O',
-              'C=C[C@H](C)O', 'C=C', 'C=C', 'C=CC=C', 'C=C1C=COC1', 'C=O',
-              'C=C/C=C/c1ccccc1']
+              'C=CC(CC=C)CCC=C', 'c1nncnn1', 'C=CCCC', 'C=CC(C)O',
+              'C=C[C@H](C)O', 'C=C', 'C=C', 'C=CC=C', 'C#C', 'C=O',
+              'C=C/C=C/c1ccccc1', 'C=C/C=C/OCC=C', 'C=CC(C)C', 'C=CC(C)(C)C',
+              'C=C[C@@H](C)O']
     # Duplicate ethene and two stereo-annotation variants cross file boundaries.
     for name, entries in [('a.smi', list(enumerate(smiles, 1))[::2]),
                           ('b.smi', list(enumerate(smiles, 1))[1::2])]:
@@ -32,11 +33,14 @@ def test_cumulative_counts_use_any_surviving_stereo_entry_and_merge_files(tmp_pa
     parallel = audit(screening, tmp_path / 'parallel', workers=2)
     assert serial['stages'] == parallel['stages']
     assert [row['remaining_records'] for row in serial['stages']] == [
-        17, 16, 15, 14, 13, 11, 10, 10, 9, 8, 7, 6, 6]
+        21, 20, 19, 18, 17, 15, 14, 14, 13, 12, 11, 10, 9, 9]
     assert [row['remaining_connectivities'] for row in serial['stages']] == [
-        None, 14, 13, 12, 11, 9, 8, 8, 7, 6, 5, 5, 5]
-    assert serial['accepted_records_by_role'] == {'ene': 4, 'diene': 2}
-    assert serial['accepted_connectivities_by_role'] == {'ene': 3, 'diene': 2}
+        None, 17, 16, 15, 14, 12, 11, 11, 10, 9, 8, 7, 7, 7]
+    assert [row['remaining_stereoisomers'] for row in serial['stages']] == [
+        None, 19, 18, 17, 16, 14, 13, 13, 12, 11, 10, 9, 8, 8]
+    assert serial['accepted_records_by_role'] == {'ene': 7, 'diene': 2}
+    assert serial['accepted_connectivities_by_role'] == {'ene': 5, 'diene': 2}
+    assert serial['accepted_stereoisomers_by_role'] == {'ene': 6, 'diene': 2}
     assert serial['all_original_first_outcomes_reproduced']
 
 

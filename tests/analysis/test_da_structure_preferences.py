@@ -18,6 +18,19 @@ def test_nitrile_is_distinct_from_an_alkyne_reaction_handle():
     assert nitrile['screening_ene_first_reason'] == alkyne['screening_ene_first_reason'] == 'accepted'
 
 
+def test_alkyl_diagnostic_matches_rooted_radius_gate():
+    screener = SubstrateScreener(ScreeningRules())
+    branched = molecular_features('C=CC(C)(C)C', screener)
+    linear = molecular_features('C=CCCC', screener)
+    assert branched['largest_terminal_alkyl'] == 4
+    assert branched['largest_terminal_alkyl_radius'] == 2
+    assert not branched['long_terminal_alkyl']
+    assert branched['screening_ene_first_reason'] == 'accepted'
+    assert linear['largest_terminal_alkyl_radius'] == 3
+    assert linear['long_terminal_alkyl']
+    assert linear['screening_ene_first_reason'] == 'long_terminal_alkyl'
+
+
 def test_aromatic_kekule_and_approved_ring_cores_remain_visible():
     screener = SubstrateScreener(ScreeningRules())
     benzene = molecular_features('c1ccccc1', screener)

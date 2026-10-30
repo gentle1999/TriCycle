@@ -13,7 +13,7 @@ The local-copy request is
 The reference notebook records ancestry; the current chemical policy is the
 approved version below, rather than the notebook's original filters.
 
-## Rulebook: `da-substrates-v5`
+## Rulebook: `da-substrates-v8`
 
 | ID | Scope | Acceptance condition |
 | --- | --- | --- |
@@ -23,11 +23,12 @@ approved version below, rather than the notebook's original filters.
 | R04 | Both | No atom has radical electrons. |
 | R05 | Both | Triple bonds and nitrile substituents are permitted. C≡N itself is not an ene center. |
 | R06 | Sites | Neutral C/N double bonds or neutral C≡C supply raw ene matches. A neutral C/N double–single–double four-atom path supplies a raw diene match. |
-| R07 | Both | Every detachable terminal saturated acyclic C/H branch has at most `max_alkyl_carbons` carbons, two in the project request. |
+| R07 | Both | Every detachable terminal saturated acyclic C/H/F branch has rooted carbon-layer radius at most `max_alkyl_radius`, two in the project request. The first branch carbon is layer one; the external attachment is layer zero. |
 | R08 | ZINC only | No unspecified stereochemistry under the explicit-H double-bond/ring and stereo-enumeration checks described below. |
 | R09 | Diene site | Reject a path whose central single bond is a ring bond and exactly one flanking double bond is a ring bond. |
 | R10 | Sites | An ene bond in an aromatic six-carbon ring is excluded. A diene path is excluded if either reacting double bond belongs to such a ring, including fused systems and paths extending outside the ring. |
-| R11 | Both | At most `max_ene_sites` symmetry-inequivalent independent ene sites and `max_diene_sites` accepted diene site classes, both two in the project request. Exceeding either limit rejects the entire molecule. |
+| R11 | Both | At most `max_ene_sites` symmetry-inequivalent independent ene sites and `max_diene_sites` accepted diene site classes, both one in the project request. Exceeding either limit rejects the entire molecule. |
+| R11c | Both | The sum of independent ene and accepted diene equivalence-class counts is at most `max_total_sites`, one in the project request. Together with site presence this requires exactly one class in total; mixed (1,1) molecules are rejected. |
 | R12 | Classification | Any molecule with at least one accepted diene path enters only the diene collection. A molecule with no accepted diene path and at least one independent ene site enters the ene collection. |
 
 O/S/P reacting atoms remain excluded. These elements can occur elsewhere.
@@ -74,13 +75,18 @@ by multiple diene paths is removed once. Thus diene constituent double bonds
 **do not count toward the independent ene limit**. The symmetry classes are formed only after removing all accepted diene
 constituent double bonds, including paths other than the class representative.
 
-Both limits apply to every molecule, including prospective dienes. A molecule
-with three inequivalent additional ene classes fails even if it has a diene.
-Three symmetry-equivalent additional ene bonds count as one class and can pass
-the site limit. Any molecule with a diene still enters only the diene collection.
-A path blocked by R09 does not supply a diene site; its otherwise eligible
-double bonds can still supply ene sites. A molecule with another valid diene
-path remains eligible subject to the global site limits.
+The project requires exactly **one site class in total** after all site exclusions.
+An admitted ene has `(ene_site_count, diene_site_count) = (1, 0)`; an admitted
+diene has `(0, 1)`. A `(1, 1)` molecule fails the total cap even though each
+role individually satisfies its bound. Multiple symmetry-equivalent bonds or
+paths can remain within that single class. This is a class-count constraint,
+not a requirement for exactly one raw bond/path. Both role caps are checked
+before the total cap, and no role fallback rescues an excess.
+
+A path blocked by R09 does not supply a diene class. Its remaining ene bonds
+still enter symmetry grouping and must satisfy the single-class requirement.
+Another accepted diene path prevents a site-level veto, but the entire molecule
+must still have exactly one class after subtracting all diene constituent doubles.
 
 | Example | Inequivalent ene classes | Inequivalent diene classes | Role before other gates |
 | --- | ---: | ---: | --- |
@@ -90,19 +96,20 @@ path remains eligible subject to the global site limits.
 | Three inequivalent vinyl groups `C=CC(CC=C)CCC=C` | 3 | 0 | Reject: ene limit |
 | Butadiene `C=CC=C` | 0 | 1 | Diene |
 | Symmetric hexatriene `C=C/C=C/C=C` | 0 | 1 | Diene |
-| Symmetric octatetraene `C=C/C=C/C=C/C=C` | 0 | 2 | Diene |
+| Symmetric octatetraene `C=C/C=C/C=C/C=C` | 0 | 2 | Reject: diene limit |
 | Asymmetric octatetraene `C=C/C=C/C=C/C=C/F` | 0 | 3 | Reject: diene limit |
 | Cyclopentadiene `C1C=CC=C1` | 0 | 1 | Diene |
 | Furan `c1ccoc1` | 0 | 1 | Diene |
-| 1,2,4,5-Tetrazine `c1nncnn1` | 0 | 2 | Diene |
+| 1,2,4,5-Tetrazine `c1nncnn1` | 0 | 2 | Reject: diene limit |
 | Benzene / naphthalene / anthracene | 0 | 0 | No eligible site |
 | Styrene `C=Cc1ccccc1` | 1 | 0 | Ene; the ring double bond cannot supply a diene |
 | Phenylbutadiene `C=C/C=C/c1ccccc1` | 0 | 1 | Diene; the side-chain path remains eligible |
-| D-type `C=C1C=COC1` | 2 | 0 | Ene; its diene path is blocked |
+| D-type `C=C1C=COC1` | 2 | 0 | Reject: two inequivalent ene classes after its diene path is blocked |
+| Diene plus independent ene `C=C/C=C/OCC=C` | 1 | 1 | Reject: total class limit |
 
 Unsubstituted tetrazine has three raw paths: one carbon-terminated path and
-two symmetry-related nitrogen-terminated paths. They form two classes and pass
-the current limit without a family exception. These graph matches do not prove
+two symmetry-related nitrogen-terminated paths. They form two classes and exceed
+the current single-class limit; there is no family exception. These graph matches do not prove
 three independent reaction channels. Original historical reaction records remain
 in the literature reference regardless of prospective admission.
 
@@ -110,19 +117,37 @@ in the literature reference regardless of prospective admission.
 
 R07 examines both sides of every non-ring single bond. A qualifying branch has
 one attachment to the rest of the graph and contains only neutral, nonradical,
-non-ring sp3 carbons and their hydrogens. Count all branch carbons, not the
-longest path. The attachment atom can be carbon, a ring atom or a heteroatom.
+non-ring sp3 carbons decorated by H and/or terminal neutral F. Measure the farthest carbon layer from the unique
+attachment. The attachment atom can be carbon, a ring atom or a heteroatom.
 Maximal branches supply diagnostic atom indices on the original input graph.
-Propyl, isopropyl, tert-butyl, propoxy and N-propyl tails exceed the project
-limit; ethyl and ethoxy pass it. Rings, functionalized two-ended chains, and
+The external attachment atom is layer zero; the directly attached branch carbon
+is layer one. The radius is the maximum layer reached inside the branch, not
+the total carbon count, graph diameter or distance from a reaction-center atom.
+With radius two, methyl (one), ethyl (two), isopropyl (two) and tert-butyl (two)
+pass. Propyl, isobutyl and neopentyl reach layer three and fail. Ethoxy and
+isopropoxy pass; propoxy and N-propyl fail. This applies throughout the molecule,
+including tails connected through heteroatoms, without imposing a whole-molecule
+radius or a carbon-count cap. Rings, functionalized two-ended chains, and
 linkers between reaction sites are not pure terminal alkyl branches. Passing
 this rule does not imply acceptance by other rules.
+
+Fluorination does not terminate a carbon branch: the same gate covers partially
+fluorinated and perfluorinated alkyl skeletons. H and F do not add carbon layers.
+Thus CF3 and C2F5 substituents pass, while an n-C3F7 substituent fails at radius
+two. A branch attached through an ester O is measured from that O. F is not a
+valid attachment anchor; otherwise a C-F bond could incorrectly turn the whole
+molecule into a detachable chain. Other functional groups (including O, N, S,
+P and Cl) retain the previous boundary semantics. This extends the chain gate;
+it is not a blanket exclusion of fluorinated molecules.
 
 R08 checks explicit-H double bonds using symmetry ranks, exempting endpoints
 whose containing rings are all smaller than seven atoms. It then rejects if
 lazy stereo enumeration finds a second distinct isomer in either explicit-H
 or H-removed form. There is no random capped isomer sampling, unspecified-isomer
-expansion or 3D embedding. Both explicitly specified enantiomers can pass.
+expansion or 3D embedding. Both explicitly specified enantiomers can pass. Subsequent selection deduplicates
+only identical isomeric graphs: distinct stereoisomers remain independent pool
+entries and are encoded with chiral ECFP6 in the project request. Connectivity
+normalization is reserved for historical coverage, not admission or pool deduplication.
 
 **R08 applies only to deterministic ZINC admission.** Historical missing stereo
 must not exclude a literature molecule or count as failed historical overlap.
@@ -136,8 +161,8 @@ orders. No automatic desalting, neutralization or tautomer normalization occurs.
 
 Required: `source_dir`. Optional: `input_glob` (default `*/*.smi`), `output_dir`,
 `max_records`, `workers`, `reference_notebook` and `[rules]`. The rules table
-accepts only `version`, `allowed_elements`, `max_alkyl_carbons`, `max_ene_sites`
-and `max_diene_sites`. Count bounds must be positive integers; the alkyl bound
+accepts only `version`, `allowed_elements`, `max_alkyl_radius`, `max_ene_sites`,
+`max_diene_sites` and `max_total_sites`. Count bounds must be positive integers; the alkyl bound
 can be zero. Old rule versions are rejected rather than silently reinterpreted.
 Original run records and archived source retain their original versions.
 
@@ -160,7 +185,7 @@ Execution creates a fresh `screening/` directory containing:
 
 Outcome counts are first outcomes, not all simultaneously violated rules.
 Evaluation checks parsing/elements/charge/radicals, then accepted sites and their
-count limits, terminal alkyl branches, specified stereo, and exclusive role
+per-role and total class-count limits, terminal alkyl branches, specified stereo, and exclusive role
 classification. `classified_as_diene` is an ene-list exclusion, not rejection
 from the complete candidate space. Each role's outcome counts partition all
 processed records.
@@ -184,7 +209,13 @@ choice. Freeze selected-list hashes before reading history for comparison.
 
 Substrate admission does not approve every raw site in an accepted molecule.
 A downstream enumerator must apply the current site predicates to its chosen
-reacting bonds and paths. Substrate admission does not change reaction templates. The separate current
-DA enumerator supports double-bond dienophiles; permitting C≡C in this screener
-does not automatically generate alkyne DA products. A Cartesian substrate-pair
-index is not a product list or proof of reaction success.
+reacting bonds and paths. The native DA enumerator now calls `reactive_sites`
+directly and enforces one exclusive ene/diene equivalence class per substrate.
+It visits all accepted raw paths and both connection orientations, including
+C≡C ene sites, and retains distinct product stereoisomers. Canonical Kekulé
+assignment precedes explicit-H addition. The CSV and its audit sidecar distinguish
+unique products from site/orientation pathways and flag explicit truncation.
+This boundary reuses site predicates, not the entire ZINC population filter.
+A Cartesian substrate-pair index is not a product list or proof of reaction
+success; primary graph enumeration does not include downstream eliminations or
+establish energetic accessibility.

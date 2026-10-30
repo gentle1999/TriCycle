@@ -17,7 +17,12 @@ from tricycle_core import (
 from tricycle_core.errors import InvalidRequestError
 from tricycle_core.protocols import ReactionOptAdapter
 
-from .diels_alder import enumerate_diels_alder_reactions, write_mapped_reaction_csv
+from .diels_alder import (
+    ENUMERATION_VERSION,
+    enumerate_diels_alder_reactions,
+    write_enumeration_audit,
+    write_mapped_reaction_csv,
+)
 from .models import (
     DielsAlderEnumerationRequest,
     ReactionConfig,
@@ -150,7 +155,7 @@ class ReactionOptPlugin(PluginBase):
                 "output_csv": str(destination),
             },
             metadata={
-                "schema_version": "tricycle.reactionopt/da-candidates-v1",
+                "schema_version": ENUMERATION_VERSION,
                 "substrate_pair_count": len(request.pairs),
                 "stereochemistry": request.stereochemistry,
                 "dry_run": context.dry_run,
@@ -164,11 +169,15 @@ class ReactionOptPlugin(PluginBase):
         plan: TaskPlan | None = None,
     ) -> TaskResult:
         plan = plan or self.plan_diels_alder_enumeration(request, context)
+        audit_destination = Path(str(plan.parameters["output_csv"])).with_suffix(".audit.json")
+        if audit_destination.exists():
+            raise FileExistsError(f"Refusing to overwrite enumeration audit: {audit_destination}")
         enumeration = enumerate_diels_alder_reactions(request)
         destination = write_mapped_reaction_csv(
             enumeration.candidates,
             Path(str(plan.parameters["output_csv"])),
         )
+        write_enumeration_audit(enumeration, request, audit_destination)
         return TaskResult(
             task_id=plan.task_id,
             plugin_id=self.manifest.plugin_id,
@@ -183,12 +192,19 @@ class ReactionOptPlugin(PluginBase):
                         "complete": enumeration.complete,
                     },
                 ),
+                Artifact(
+                    artifact_id="enumeration-audit",
+                    location=str(audit_destination),
+                    media_type="application/json",
+                ),
             ),
             message="mapped Diels–Alder reaction candidates enumerated",
             metadata={
                 "candidate_count": len(enumeration.candidates),
                 "substrate_pair_count": enumeration.substrate_pair_count,
                 "enumeration_complete": enumeration.complete,
+                "schema_version": ENUMERATION_VERSION,
+                "audit_json": str(audit_destination),
                 "stereochemistry": request.stereochemistry,
                 "output_csv": str(destination),
             },
@@ -358,9 +374,7 @@ def _enumeration_output_path(
             output_dir = context.workdir / output_dir
     else:
         if run_dir is None:
-            output_dir = timestamped_run_directory(
-                context.workdir / "runs", context.run_id
-            )
+            output_dir = timestamped_run_directory(context.workdir / "runs", context.run_id)
         else:
             output_dir = Path(str(run_dir))
             if not output_dir.is_absolute():

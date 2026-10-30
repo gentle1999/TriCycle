@@ -86,7 +86,7 @@ CAPABILITY_DEFINITIONS: tuple[CapabilityDefinition, ...] = (
         component_id="tricycle.reactionopt",
         operation="enumerate-da",
         input_kind="reactionopt.enumerate-da.request",
-        outputs=("mapped-reactions.csv",),
+        outputs=("mapped-reactions.csv", "mapped-reactions.audit.json"),
         side_effect=SideEffectLevel.LOCAL_WRITE,
     ),
     _definition(

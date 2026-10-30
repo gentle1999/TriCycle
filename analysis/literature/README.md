@@ -325,15 +325,17 @@ uv run --project analysis --locked python -m analysis.literature.diene_site_atla
 selection and then reads the historical connectivity reference. It verifies
 selected-list hashes, stores the complete ordered Cartesian product as numeric
 role indices, samples ZINC combinations without replacement using the recorded
-seed, and combines them with every historical ordered connectivity pair. Exact
-shared pairs are merged with both source memberships retained. ECFP6 is nonchiral
-and concatenated by role. The existing PCA/t-SNE/UMAP fitting interface is reused
+seed, and combines them with every historical ordered source pair retaining
+available stereo. Only identical isomeric pairs merge, retaining both source
+memberships. ECFP6 uses the frozen selection chirality setting (enabled in the
+project request) and is concatenated by role. The existing PCA/t-SNE/UMAP fitting interface is reused
 on this new joint input; prior literature-only fits remain immutable.
 
 Run with `uv run --project analysis --group chemical-space --locked`, providing
 runtime package imports through the same `PYTHONPATH` convention above. The
 `chemical-space` dependency group requires Python >=3.12 and pins the projection
-libraries. The three stages are `prepare` (requires `--selection` and `--history`),
+libraries. The three stages are `prepare` (requires `--selection`, `--history` and
+`--history-pairs`),
 `project` and `render`, each with `--out`. Preparation measures historical overlap
 and Tanimoto proximity only after the selection freeze; these cannot influence
 selection. Tests protect the freeze boundary. Two-dimensional proximity is a
@@ -347,8 +349,9 @@ from current benzene-site exclusion, site-count limits and exclusive stock roles
 `screening_stage_audit.py` replays a complete stock scan for cumulative stage
 counts. It calls the authoritative runtime screener without changing its rules,
 splits the combined site gate into explanatory raw-site, benzene and D-type
-checks, treats the site caps as full-molecule symmetry-class counts, and verifies every original first-outcome total and input hash. Counts
-include both source records and unique connectivities. A connectivity survives
+checks, treats the per-role and total site caps as full-molecule symmetry-class counts, and verifies every original first-outcome total and input hash. Counts
+include source records, distinct stereoisomers and distinct connectivities. Each
+identity survives
 a stage if any actual stock entry passes that prefix; deduplication never admits
 an unspecified stereoisomer. D-type path exclusion does not by itself remove a
 molecule from the combined pool because its remaining ene bonds can qualify.
@@ -361,3 +364,42 @@ the diagnostic order and its distinction from a different proposed filter order.
 This analysis does not rerun clustering, refit projections or inspect historical
 molecules. Validate record/identity counting and serial/parallel agreement with
 `tests/analysis/test_screening_stage_audit.py`.
+
+The current ZINC selection uses canonical isomeric identities and chiral ECFP6.
+`zinc_projection prepare` requires `--history-pairs` pointing to the retained
+source-pair JSON, in addition to the frozen connectivity reference in `--history`.
+It verifies that the source pairs collapse to the same historical connectivity
+scope. Available source stereo is retained for projection and missing stereo
+is not invented. Stereo-independent coverage and nonchiral retrospective
+similarity remain separate diagnostics, never selection inputs. The stage
+audit reports distinct stereoisomers as well as distinct connectivities.
+
+
+Joint ZINC projection preparation accepts both frozen stereoisomer centroid
+selections and the explicit stratified MaxMin selection schema. The latter
+measures stock connectivity availability against its hash-bound classified
+inventory, filtered by role, using a read-only SQLite connection. It does not
+expect or create centroid-style role pool databases in a stratified selection.
+This adapter changes input access only; chiral ECFP6 encoding, pair sampling,
+projection settings, and retrospective history scope are unchanged.
+
+
+### Native product-enumeration audit
+
+`da_enumeration_audit.py` consumes the frozen selected-substrate CSVs and calls
+the native `tricycle_reactionopt` enumerator. It checks two simple partner probes
+per selected molecule, plus one representative of every occupied ene/diene
+class pair. Full product and pathway records go to the configured independent
+audit directory. The class matrix also uses an independent RDKit reaction-SMARTS
+connectivity oracle; all products pass explicit-H atom-map conservation and the
+strict native reaction parser. No historical priors or selection changes occur.
+
+```bash
+PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricycle-reactionopt/src \
+  .venv/bin/python analysis/literature/da_enumeration_audit.py \
+  configs/da-product-enumeration-audit.toml
+```
+
+Use a fresh output directory for every audit; input, code and result hashes are
+recorded. This is representative combination validation, not enumeration of
+every pair in the selected Cartesian space.

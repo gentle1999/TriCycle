@@ -4,8 +4,9 @@ workers = 16
 reference_notebook = "http://nas.asymcatml.net:13000/tmj/TriCycleAgent-MoleculeBase/src/commit/b190f007aa757d9f3445bb22825a90e6cf67ce13/notebooks/screen.ipynb"
 
 [rules]
-version = "da-substrates-v5"
+version = "da-substrates-v8"
 allowed_elements = ["C", "H", "O", "N", "F", "Cl", "S", "P"]
-max_alkyl_carbons = 2
-max_ene_sites = 2
-max_diene_sites = 2
+max_alkyl_radius = 2
+max_ene_sites = 1
+max_diene_sites = 1
+max_total_sites = 1

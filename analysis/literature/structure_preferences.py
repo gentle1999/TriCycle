@@ -71,7 +71,11 @@ def queries() -> dict:
 
 
 def molecular_features(smiles: str, screener) -> dict:
-    from tricycle_reactionopt.screening_rules import diene_site_reason, terminal_alkyl_branches
+    from tricycle_reactionopt.screening_rules import (
+        diene_site_reason,
+        terminal_alkyl_branches,
+        terminal_alkyl_radius,
+    )
 
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
@@ -105,8 +109,10 @@ def molecular_features(smiles: str, screener) -> dict:
     flags['nitrile_without_CC_triple'] = flags['nitrile'] and not flags['carbon_carbon_triple']
     flags['spiro'] = rdMolDescriptors.CalcNumSpiroAtoms(mol) > 0
     flags['bridgehead'] = rdMolDescriptors.CalcNumBridgeheadAtoms(mol) > 0
-    flags['long_terminal_alkyl'] = any(len(branch) > screener.rules.max_alkyl_carbons
-                                      for branch in terminal_alkyl_branches(mol))
+    branches = terminal_alkyl_branches(mol)
+    radii = [terminal_alkyl_radius(mol, branch) for branch in branches]
+    flags['long_terminal_alkyl'] = any(radius > screener.rules.max_alkyl_radius
+                                      for radius in radii)
     matching = Chem.Mol(mol)
     Chem.Kekulize(matching)
     flags['ene_requires_aromatic_kekule'] = (not cn_bonds and not flags['carbon_carbon_triple']
@@ -136,7 +142,8 @@ def molecular_features(smiles: str, screener) -> dict:
         'nonaromatic_CC_double_bonds': len(cc_bonds),
         'net_formal_charge': charge, 'radical_electrons': radicals,
         'fragments': len(Chem.GetMolFrags(mol)), 'elements': sorted(elements),
-        'largest_terminal_alkyl': max((len(branch) for branch in terminal_alkyl_branches(mol)), default=0),
+        'largest_terminal_alkyl': max((len(branch) for branch in branches), default=0),
+        'largest_terminal_alkyl_radius': max(radii, default=0),
         'murcko_scaffold': MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False),
         'screening_ene_first_reason': decision.ene_reason, 'screening_diene_first_reason': decision.diene_reason,
         **flags,

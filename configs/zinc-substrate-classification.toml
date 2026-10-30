@@ -1,0 +1,4 @@
+screening_dir = "artifacts/datasets/zinc-instock/2026-10-26/local-execution-v8-integrated/screening"
+output_dir = "artifacts/datasets/zinc-instock/2026-10-26/classified-v8-integrated-stereo-structural-v1"
+workers = 16
+batch_size = 2000

@@ -16,7 +16,7 @@ from pathlib import Path
 from rdkit import Chem, rdBase
 from tricycle_reactionopt import substrate_selection as identity_module
 from tricycle_reactionopt.screening_rules import ScreeningRules, SubstrateScreener
-from tricycle_reactionopt.substrate_selection import connectivity
+from tricycle_reactionopt.substrate_selection import connectivity, stereoisomer_identity
 
 STAGES = (
     ('input', 'Input source records'),
@@ -29,7 +29,8 @@ STAGES = (
     ('R09', 'Apply D-type diene path exclusion; remaining ene sites can retain the molecule'),
     ('R11a', 'Inequivalent independent ene site classes within the configured limit'),
     ('R11b', 'Inequivalent accepted diene classes within the configured limit'),
-    ('R07', 'Terminal pure alkyl branch size within the configured limit'),
+    ('R11c', 'Total inequivalent ene plus diene classes within the configured limit'),
+    ('R07', 'Terminal saturated acyclic C/H/F branch rooted radius within the configured limit'),
     ('R08', 'Specified ZINC stereochemistry'),
     ('R12', 'Exclusive ene/diene role assignment'),
 )
@@ -47,7 +48,7 @@ def save(path: Path, data) -> None:
     path.write_text(json.dumps(data, indent=2) + '\n')
 
 
-def classify(smiles: str, screener: SubstrateScreener) -> tuple[int, str, str, str]:
+def classify(smiles: str, screener: SubstrateScreener) -> tuple[int, str, str, str, str]:
     """Map authoritative first outcomes onto an explanatory prefix order.
 
     The runtime combines raw matching, benzene exclusion and D-site checks.
@@ -59,7 +60,7 @@ def classify(smiles: str, screener: SubstrateScreener) -> tuple[int, str, str, s
         decision = screener.evaluate(smiles)
     er, dr = decision.ene_reason, decision.diene_reason
     if er == 'invalid_smiles':
-        return 0, '', er, dr
+        return 0, '', '', er, dr
     molecule = None
     canonical = decision.canonical_smiles
     if not canonical:
@@ -68,19 +69,21 @@ def classify(smiles: str, screener: SubstrateScreener) -> tuple[int, str, str, s
             raise ValueError('Runtime decision and graph parsing disagree')
         canonical = Chem.MolToSmiles(molecule, isomericSmiles=True)
     key = connectivity(canonical)
+    isomer = stereoisomer_identity(canonical)
     if er == 'accepted' or dr == 'accepted':
-        return 12, key, er, dr
+        return len(STAGES) - 1, key, isomer, er, dr
     levels = {'disallowed_element': 1, 'net_charge': 2, 'radical': 3,
               'too_many_ene_sites': 7, 'too_many_diene_sites': 8,
-              'long_terminal_alkyl': 9, 'unspecified_stereo': 10}
+              'too_many_total_sites': 9,
+              'long_terminal_alkyl': 10, 'unspecified_stereo': 11}
     if er in levels:
-        return levels[er], key, er, dr
+        return levels[er], key, isomer, er, dr
     if er == dr == 'no_reactive_substructure':
         matching = Chem.MolFromSmiles(canonical)
         Chem.Kekulize(matching)
         raw = any(matching.HasSubstructMatch(query)
                   for query in (screener.ene, screener.alkyne, screener.diene))
-        return (5 if raw else 4), key, er, dr
+        return (5 if raw else 4), key, isomer, er, dr
     raise ValueError(f'Unhandled authoritative outcomes: {er}, {dr}')
 
 
@@ -90,6 +93,7 @@ def process_file(source: str, relative: str, rules: dict, expected: dict) -> dic
     counts = {'ene': Counter(), 'diene': Counter()}
     histogram = [0] * len(STAGES)
     molecules: dict[str, int] = {}
+    stereoisomers: dict[str, int] = {}
     digest = hashlib.sha256()
     records = 0
     with (Path(source) / relative).open('rb') as stream:
@@ -104,20 +108,21 @@ def process_file(source: str, relative: str, rules: dict, expected: dict) -> dic
             fields = raw.decode().split()
             if len(fields) != 2:
                 raise ValueError(f'Invalid source row: {relative}')
-            level, key, er, dr = cached(fields[0])
+            level, key, isomer, er, dr = cached(fields[0])
             records += 1
             histogram[level] += 1
             counts['ene'][er] += 1
             counts['diene'][dr] += 1
             if key:
                 mask = (1 if er == 'accepted' else 0) | (2 if dr == 'accepted' else 0)
-                prior = molecules.get(key, 0)
-                molecules[key] = (max(level, prior >> 2) << 2) | (prior & 3) | mask
+                for target, identity in [(molecules, key), (stereoisomers, isomer)]:
+                    prior = target.get(identity, 0)
+                    target[identity] = (max(level, prior >> 2) << 2) | (prior & 3) | mask
     if records != int(expected['records']) or digest.hexdigest() != expected['sha256']:
         raise ValueError(f'Source changed since screening: {relative}')
     return {'path': relative, 'records': records, 'sha256': digest.hexdigest(),
             'histogram': histogram, 'counts': {r: dict(v) for r, v in counts.items()},
-            'molecules': molecules}
+            'molecules': molecules, 'stereoisomers': stereoisomers}
 
 
 def audit(screening: Path, output: Path, *, workers: int = 16,
@@ -144,6 +149,7 @@ def audit(screening: Path, output: Path, *, workers: int = 16,
     histogram = [0] * len(STAGES)
     counts = {'ene': Counter(), 'diene': Counter()}
     molecules: dict[str, int] = {}
+    stereoisomers: dict[str, int] = {}
     processed = []
     state = {'status': 'running', 'input_files': len(inputs), 'files_processed': 0,
              'records_processed': 0, 'rules': rules.to_dict(), 'workers': workers}
@@ -154,9 +160,10 @@ def audit(screening: Path, output: Path, *, workers: int = 16,
             histogram[i] += count
         for role in counts:
             counts[role].update(result['counts'][role])
-        for key, packed in result.pop('molecules').items():
-            prior = molecules.get(key, 0)
-            molecules[key] = (max(packed >> 2, prior >> 2) << 2) | ((packed | prior) & 3)
+        for target, name in [(molecules, 'molecules'), (stereoisomers, 'stereoisomers')]:
+            for key, packed in result.pop(name).items():
+                prior = target.get(key, 0)
+                target[key] = (max(packed >> 2, prior >> 2) << 2) | ((packed | prior) & 3)
         processed.append(result)
         state.update(files_processed=len(processed), records_processed=sum(histogram))
         save(output / 'status.json', state)
@@ -187,6 +194,14 @@ def audit(screening: Path, output: Path, *, workers: int = 16,
                 raise ValueError('Accepted roles overlap at connectivity identity')
             unique_roles['ene'] += bool(packed & 1)
             unique_roles['diene'] += bool(packed & 2)
+        isomer_histogram = [0] * len(STAGES)
+        isomer_roles = {'ene': 0, 'diene': 0}
+        for packed in stereoisomers.values():
+            isomer_histogram[packed >> 2] += 1
+            if packed & 3 == 3:
+                raise ValueError('Accepted roles overlap at stereoisomer identity')
+            isomer_roles['ene'] += bool(packed & 1)
+            isomer_roles['diene'] += bool(packed & 2)
         binding = None
         if selection is not None:
             frozen = json.loads((selection / 'selection.json').read_text())
@@ -196,17 +211,22 @@ def audit(screening: Path, output: Path, *, workers: int = 16,
                 raise ValueError('Connectivity identity implementation changed since selection')
             for role in unique_roles:
                 if unique_roles[role] != frozen['roles'][role]['eligible_connectivity_count']:
-                    raise ValueError(f'Replayed {role} pool differs from the frozen pool')
+                    raise ValueError(f'Replayed {role} connectivity pool differs from the frozen pool')
+                if isomer_roles[role] != frozen['roles'][role]['eligible_stereoisomer_count']:
+                    raise ValueError(f'Replayed {role} stereoisomer pool differs from the frozen pool')
             binding = {'path': str((selection / 'selection.json').resolve()),
                        'sha256': sha256(selection / 'selection.json'),
                        'selection_freeze_sha256': frozen['freeze_sha256']}
         stages = [{'rule': rule, 'condition': description,
                    'remaining_records': sum(histogram[i:]),
-                   'remaining_connectivities': sum(unique_histogram[i:]) if i else None}
+                   'remaining_connectivities': sum(unique_histogram[i:]) if i else None,
+                   'remaining_stereoisomers': sum(isomer_histogram[i:]) if i else None}
                   for i, (rule, description) in enumerate(STAGES)]
         report = {'status': 'succeeded', 'rules': rules.to_dict(), 'stages': stages,
                   'accepted_records_by_role': {role: counts[role]['accepted'] for role in counts},
                   'accepted_connectivities_by_role': unique_roles,
+                  'accepted_stereoisomers_by_role': isomer_roles,
+                  'stereoisomer_identity': 'Canonical isomeric SMILES; specified stereo retained; maps ignored',
                   'unique_identity': 'Stereo removed; charge, isotopes, fragments and bond orders retained',
                   'unique_stage_survival': 'A connectivity survives if any actual source entry passes the prefix',
                   'diagnostic_order_note': 'Raw matching, benzene exclusion and D-site checks split the runtime combined site gate; all later first outcomes match the original execution order.',
@@ -225,7 +245,8 @@ def audit(screening: Path, output: Path, *, workers: int = 16,
             writer.writerows(stages)
         save(output / 'file-audit.json', sorted(processed, key=lambda row: row['path']))
         state.update(status='succeeded', accepted_records_by_role=report['accepted_records_by_role'],
-                     accepted_connectivities_by_role=unique_roles)
+                     accepted_connectivities_by_role=unique_roles,
+                     accepted_stereoisomers_by_role=isomer_roles)
         save(output / 'status.json', state)
         return report
     except BaseException as error:

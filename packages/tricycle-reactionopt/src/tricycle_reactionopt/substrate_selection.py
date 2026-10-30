@@ -28,6 +28,7 @@ class SubstrateSelectionRequest:
     random_seed: int = 42
     fingerprint_bits: int = 2048
     fingerprint_threads: int = 16
+    fingerprint_chirality: bool = True
     n_init: int = 3
     max_iter: int = 100
 
@@ -39,6 +40,8 @@ class SubstrateSelectionRequest:
                 raise ValueError(f'{name} must be a positive integer')
         if type(self.random_seed) is not int or self.random_seed < 0:
             raise ValueError('random_seed must be a nonnegative integer')
+        if type(self.fingerprint_chirality) is not bool:
+            raise ValueError('fingerprint_chirality must be a boolean')
         if not self.screening_dir or not self.output_dir:
             raise ValueError('screening_dir and output_dir are required')
 
@@ -48,7 +51,7 @@ def _save(path: Path, value: Any) -> None:
 
 
 def connectivity(smiles: str) -> str:
-    """Strip stereo for structural identity; preserve the chosen stock stereoisomer."""
+    """Remove stereo only for historical connectivity comparisons."""
     # The strict scanner already canonicalized unmapped source SMILES. Most
     # molecules have no stereo tokens, so avoid redundant graph construction.
     if not any(token in smiles for token in ('@', '/', '\\', ':')):
@@ -64,6 +67,18 @@ def connectivity(smiles: str) -> str:
     return Chem.MolToSmiles(mol, isomericSmiles=True)
 
 
+def stereoisomer_identity(smiles: str) -> str:
+    """Canonical identity retaining specified stereo, isotope, charge and fragments."""
+    from rdkit import Chem
+
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        raise ValueError('Invalid screened molecular graph')
+    for atom in mol.GetAtoms():
+        atom.SetAtomMapNum(0)
+    return Chem.MolToSmiles(mol, isomericSmiles=True)
+
+
 def _pool(source: Path, output: Path, role: str) -> tuple[sqlite3.Connection, int]:
     database = output / f'{role}-pool.sqlite'
     if database.exists():
@@ -71,14 +86,15 @@ def _pool(source: Path, output: Path, role: str) -> tuple[sqlite3.Connection, in
     conn = sqlite3.connect(database)
     conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('''CREATE TABLE molecules (
-        connectivity TEXT PRIMARY KEY, canonical_smiles TEXT, structure_id TEXT,
+        isomeric_smiles TEXT PRIMARY KEY, connectivity_smiles TEXT, canonical_smiles TEXT, structure_id TEXT,
         zinc_id TEXT, source_file TEXT, source_line INTEGER, source_rows INTEGER)''')
-    query = '''INSERT INTO molecules VALUES (?,?,?,?,?,?,1)
-               ON CONFLICT(connectivity) DO UPDATE SET source_rows=source_rows+1'''
+    query = '''INSERT INTO molecules VALUES (?,?,?,?,?,?,?,1)
+               ON CONFLICT(isomeric_smiles) DO UPDATE SET source_rows=source_rows+1'''
     with source.open(newline='') as stream:
         batch = []
         for i, row in enumerate(csv.DictReader(stream), 1):
-            batch.append((connectivity(row['canonical_smiles']), row['canonical_smiles'],
+            identity = stereoisomer_identity(row['canonical_smiles'])
+            batch.append((identity, connectivity(identity), row['canonical_smiles'],
                           row['structure_id'], row['zinc_id'], row['source_file'], int(row['source_line'])))
             if len(batch) == 10000:
                 conn.executemany(query, batch)
@@ -90,24 +106,26 @@ def _pool(source: Path, output: Path, role: str) -> tuple[sqlite3.Connection, in
             conn.executemany(query, batch)
             conn.commit()
     count = conn.execute('SELECT COUNT(*) FROM molecules').fetchone()[0]
-    print(f'{role}: {count:,} distinct connectivity identities', flush=True)
+    conn.execute('CREATE INDEX by_connectivity ON molecules(connectivity_smiles)')
+    conn.commit()
+    print(f'{role}: {count:,} distinct stereoisomer identities', flush=True)
     return conn, count
 
 
-def _fingerprints(conn: sqlite3.Connection, bits: int, threads: int):
+def _fingerprints(conn: sqlite3.Connection, bits: int, threads: int, *, chirality: bool):
     from rdkit import Chem
     from rdkit.Chem import rdFingerprintGenerator
     from scipy.sparse import csr_matrix, vstack
 
     generator = rdFingerprintGenerator.GetMorganGenerator(radius=3, fpSize=bits,
-                                                          includeChirality=False)
-    cursor = conn.execute('SELECT connectivity FROM molecules ORDER BY connectivity')
+                                                          includeChirality=chirality)
+    cursor = conn.execute('SELECT isomeric_smiles FROM molecules ORDER BY isomeric_smiles')
     blocks = []
     total = 0
     while rows := cursor.fetchmany(10000):
         molecules = [Chem.MolFromSmiles(row[0]) for row in rows]
         if any(m is None for m in molecules):
-            raise ValueError('Connectivity key failed parsing')
+            raise ValueError('Stereoisomer key failed parsing')
         fingerprints = generator.GetFingerprints(molecules, numThreads=threads)
         onbits = [np.asarray(fp.GetOnBits(), dtype=np.int32) for fp in fingerprints]
         indices = np.concatenate(onbits)
@@ -165,10 +183,12 @@ def _select(request: SubstrateSelectionRequest) -> dict[str, Any]:
     _save(output / 'request.json', asdict(request))
     report: dict[str, Any] = {
         'request': asdict(request), 'historical_prior_used': False,
-        'fingerprint': {'radius': 3, 'bits': request.fingerprint_bits, 'includeChirality': False},
+        'schema_version': 'substrate-selection-v2',
+        'fingerprint': {'radius': 3, 'bits': request.fingerprint_bits,
+                        'includeChirality': request.fingerprint_chirality},
         'clustering': 'BisectingKMeans on unscaled sparse ECFP6 bits; Euclidean distance',
-        'representative': 'Nearest actual member to centroid; connectivity order breaks ties',
-        'identity': 'One connectivity per selected role; first strict stock stereoisomer in source order',
+        'representative': 'Nearest actual member to centroid; isomeric SMILES order breaks ties',
+        'identity': 'Distinct specified stereoisomers; duplicate identical isomeric graphs share provenance counts',
         'source_bindings': {}, 'roles': {},
         'screening_rules': rules.to_dict(),
         'screening_summary_sha256': _sha256(source / 'summary.toml'),
@@ -177,7 +197,7 @@ def _select(request: SubstrateSelectionRequest) -> dict[str, Any]:
                      ('rdkit', 'numpy', 'scipy', 'scikit-learn')},
     }
     _save(output / 'selection.json', report)
-    columns = ['connectivity_smiles', 'canonical_smiles', 'structure_id', 'zinc_id',
+    columns = ['isomeric_smiles', 'connectivity_smiles', 'canonical_smiles', 'structure_id', 'zinc_id',
                'source_file', 'source_line', 'source_rows', 'cluster_id', 'cluster_size',
                'squared_distance_to_centroid', 'ene_site_count', 'diene_site_count']
     screener = SubstrateScreener(rules)
@@ -188,7 +208,9 @@ def _select(request: SubstrateSelectionRequest) -> dict[str, Any]:
             raise ValueError('Screened substrate file changed after screening')
         report['source_bindings'][role] = {'path': str(input_file.resolve()), 'sha256': digest}
         conn, count = _pool(input_file, output, role)
-        matrix = _fingerprints(conn, request.fingerprint_bits, request.fingerprint_threads)
+        connectivity_count = conn.execute('SELECT COUNT(DISTINCT connectivity_smiles) FROM molecules').fetchone()[0]
+        matrix = _fingerprints(conn, request.fingerprint_bits, request.fingerprint_threads,
+                               chirality=request.fingerprint_chirality)
         save_npz(output / f'{role}-ecfp6.npz', matrix)
         print(f'{role}: clustering {count:,} structures into {target:,} clusters', flush=True)
         chosen, labels, distances, centers = cluster_representatives(
@@ -198,11 +220,11 @@ def _select(request: SubstrateSelectionRequest) -> dict[str, Any]:
         sizes = np.bincount(labels, minlength=target)
         wanted = set(int(i) for i in chosen)
         selected = []
-        cursor = conn.execute('SELECT * FROM molecules ORDER BY connectivity')
+        cursor = conn.execute('SELECT * FROM molecules ORDER BY isomeric_smiles')
         for i, row in enumerate(cursor):
             if i not in wanted:
                 continue
-            decision = screener.evaluate(row[1])
+            decision = screener.evaluate(row[2])
             if getattr(decision, f'{role}_reason') != 'accepted':
                 raise ValueError('Selected original stock stereoisomer fails the strict screening rule')
             selected.append(dict(zip(columns, (*row, int(labels[i]), int(sizes[labels[i]]),
@@ -214,7 +236,10 @@ def _select(request: SubstrateSelectionRequest) -> dict[str, Any]:
             writer.writeheader()
             writer.writerows(selected)
         save_npz(output / f'selected-{role}-ecfp6.npz', matrix[np.sort(chosen)])
-        report['roles'][role] = {'eligible_connectivity_count': count, 'selected': len(selected),
+        report['roles'][role] = {'eligible_stereoisomer_count': count,
+                                 'eligible_connectivity_count': connectivity_count,
+                                 'selected_connectivity_count': len({r['connectivity_smiles'] for r in selected}),
+                                 'selected': len(selected),
                                  'selected_sha256': _sha256(output / f'selected-{role}.csv')}
         _save(output / 'selection.json', report)
     # Enforce exclusive role identity before freezing the independently selected lists.
@@ -222,12 +247,13 @@ def _select(request: SubstrateSelectionRequest) -> dict[str, Any]:
     try:
         conn.execute('ATTACH DATABASE ? AS diene_pool', (str(output / 'diene-pool.sqlite'),))
         overlap = conn.execute('SELECT 1 FROM molecules AS e INNER JOIN diene_pool.molecules AS d '
-                               'ON e.connectivity=d.connectivity LIMIT 1').fetchone()
+                               'ON e.connectivity_smiles=d.connectivity_smiles LIMIT 1').fetchone()
         if overlap:
             raise ValueError('Screened role pools contain overlapping connectivity identities')
     finally:
         conn.close()
     report['role_connectivity_pools_disjoint'] = True
+    report['role_stereoisomer_pools_disjoint'] = True
     report['status'] = 'succeeded'
     report['selection_frozen_before_historical_comparison'] = True
     report['freeze_sha256'] = hashlib.sha256(json.dumps(report['roles'], sort_keys=True).encode()).hexdigest()

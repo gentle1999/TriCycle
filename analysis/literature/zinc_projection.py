@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdFingerprintGenerator
+from tricycle_reactionopt.substrate_selection import connectivity, stereoisomer_identity
 
 from .projections import dump, load, project, sha256, write_csv
 
@@ -21,8 +22,39 @@ def read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(stream))
 
 
+def stock_connectivity_availability(selection: Path, frozen: dict, role: str,
+                                   keys: set[str]) -> tuple[set[str], list[dict]]:
+    """Read the inventory belonging to the explicit selection schema, read-only."""
+    schema = frozen.get('schema_version')
+    bindings = []
+    if schema == 'stratified-substrate-selection-v1':
+        source = Path(frozen['request']['classification_dir'])
+        for name in ('classification.json', 'classified-substrates.sqlite'):
+            path = source / name
+            digest = sha256(path)
+            if digest != frozen['source_bindings'][str(path)]:
+                raise ValueError('Frozen classified inventory changed')
+            bindings.append({'path': str(path.resolve()), 'sha256': digest})
+        database = source / 'classified-substrates.sqlite'
+        query = 'SELECT 1 FROM molecules WHERE role=? AND connectivity_smiles=?'
+        parameter_prefix = (role,)
+    elif schema == 'substrate-selection-v2':
+        database = selection / f'{role}-pool.sqlite'
+        query = 'SELECT 1 FROM molecules WHERE connectivity_smiles=?'
+        parameter_prefix = ()
+        bindings.append({'path': str(database.resolve()), 'sha256': sha256(database)})
+    else:
+        raise ValueError('Unsupported frozen selection schema')
+    wal = Path(str(database) + '-wal')
+    if wal.exists() and wal.stat().st_size:
+        raise ValueError('Frozen inventory must be checkpointed')
+    with sqlite3.connect(database.resolve().as_uri() + '?mode=ro&immutable=1', uri=True) as conn:
+        available = {key for key in keys if conn.execute(query, (*parameter_prefix, key)).fetchone()}
+    return available, bindings
+
+
 def prepare(selection: Path, history: Path, output: Path, *, samples: int = 100000,
-            seed: int = 42) -> None:
+            seed: int = 42, history_pairs: Path | None = None) -> None:
     """Freeze verification precedes all access to historical molecular data."""
     if output.exists() and any(output.iterdir()):
         raise FileExistsError('Projection output must be empty')
@@ -31,6 +63,8 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
         raise ValueError('Only a completed history-independent selection is admissible')
     if not frozen['selection_frozen_before_historical_comparison']:
         raise ValueError('Selected lists were not frozen')
+    if history_pairs is None:
+        raise ValueError('Source historical pairs retaining available stereo are required')
     selected = {}
     for role in ('ene', 'diene'):
         path = selection / f'selected-{role}.csv'
@@ -40,6 +74,11 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
     # Historical files are first read after selection success and hash validation.
     historical = read_csv(history / 'historical-connectivity-pairs.csv')
     history_molecules = read_csv(history / 'historical-connectivity-substrates.csv')
+    historical_stereo = load(history_pairs)
+    historical_keys = {(r['ene_connectivity'], r['diene_connectivity']) for r in historical}
+    if {(connectivity(stereoisomer_identity(r['ene_smiles'])),
+         connectivity(stereoisomer_identity(r['diene_smiles']))) for r in historical_stereo} != historical_keys:
+        raise ValueError('Stereo-preserving historical input differs from frozen connectivity scope')
     output.mkdir(parents=True, exist_ok=True)
     ne, nd = len(selected['ene']), len(selected['diene'])
     total = ne * nd
@@ -57,27 +96,32 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
     pairs = {}
     for index in chosen_pairs:
         e, d = int(index) // nd, int(index) % nd
-        key = selected['ene'][e]['connectivity_smiles'], selected['diene'][d]['connectivity_smiles']
+        key = selected['ene'][e]['isomeric_smiles'], selected['diene'][d]['isomeric_smiles']
         pairs[key] = {'ene_smiles': key[0], 'diene_smiles': key[1], 'zinc_sample': True,
                       'zinc_pair_index': int(index), 'source_types': [], 'record_ids': [],
                       'original_pair_ids': []}
     overlap = 0
-    for row in historical:
-        key = row['ene_connectivity'], row['diene_connectivity']
+    historical_groups = {}
+    for row in historical_stereo:
+        key = tuple(stereoisomer_identity(row[f'{role}_smiles']) for role in ('ene', 'diene'))
+        group = historical_groups.setdefault(key, {'source_types': set(), 'record_ids': set(),
+                                                  'original_pair_ids': set()})
+        group['source_types'].update(row['source_types'])
+        group['record_ids'].update(row['record_ids'])
+        group['original_pair_ids'].add(row['pair_id'])
+    for key, row in historical_groups.items():
         if key in pairs:
             overlap += 1
         pair = pairs.setdefault(key, {'ene_smiles': key[0], 'diene_smiles': key[1],
                                      'zinc_sample': False, 'zinc_pair_index': None})
-        pair.update(source_types=json.loads(row['source_types']),
-                    record_ids=json.loads(row['record_ids']),
-                    original_pair_ids=json.loads(row['original_pair_ids']))
+        pair.update(**{name: sorted(value) for name, value in row.items()})
     pair_rows = []
     for key, pair in sorted(pairs.items()):
         pair['pair_id'] = 'PAIR_' + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:16]
         pair_rows.append(pair)
     dump(output / 'pairs.json', pair_rows)
     generator = rdFingerprintGenerator.GetMorganGenerator(radius=3, fpSize=2048,
-                                                          includeChirality=False)
+                                                          includeChirality=frozen['fingerprint']['includeChirality'])
     fingerprints = {}
     for pair in pair_rows:
         for role in ('ene', 'diene'):
@@ -91,17 +135,18 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
     np.savez_compressed(output / 'fingerprints.npz', ecfp6=x)
     # Exact connectivity availability is measured after selection, never used as a prior.
     coverage = {}
+    inventory_bindings = []
+    coverage_generator = rdFingerprintGenerator.GetMorganGenerator(radius=3, fpSize=2048,
+                                                                   includeChirality=False)
     for role in ('ene', 'diene'):
         history_keys = {r['connectivity_smiles'] for r in history_molecules if r['role'] == role}
         selected_keys = {r['connectivity_smiles'] for r in selected[role]}
-        conn = sqlite3.connect(selection / f'{role}-pool.sqlite')
-        available = {s for s in history_keys if conn.execute(
-            'SELECT 1 FROM molecules WHERE connectivity=?', (s,)).fetchone()}
-        conn.close()
+        available, bindings = stock_connectivity_availability(selection, frozen, role, history_keys)
+        inventory_bindings.extend(bindings)
         coverage[role] = {'historical_connectivities': len(history_keys),
                           'available_in_screened_stock': len(available),
                           'present_in_frozen_selection': len(history_keys & selected_keys)}
-        lookup = {r['connectivity_smiles']: generator.GetFingerprint(Chem.MolFromSmiles(r['connectivity_smiles']))
+        lookup = {r['connectivity_smiles']: coverage_generator.GetFingerprint(Chem.MolFromSmiles(r['connectivity_smiles']))
                   for r in history_molecules if r['role'] == role}
         from rdkit import DataStructs
 
@@ -109,10 +154,11 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
         historical_fps = [lookup[s] for s in historical_keys]
         similarities = []
         for row in selected[role]:
-            fp = generator.GetFingerprint(Chem.MolFromSmiles(row['connectivity_smiles']))
+            fp = coverage_generator.GetFingerprint(Chem.MolFromSmiles(row['connectivity_smiles']))
             values = DataStructs.BulkTanimotoSimilarity(fp, historical_fps)
             best = int(np.argmax(values))
-            similarities.append({'role': role, 'connectivity_smiles': row['connectivity_smiles'],
+            similarities.append({'role': role, 'isomeric_smiles': row['isomeric_smiles'],
+                                 'connectivity_smiles': row['connectivity_smiles'],
                                  'zinc_id': row['zinc_id'], 'exact_historical_connectivity': row['connectivity_smiles'] in history_keys,
                                  'maximum_historical_tanimoto': values[best],
                                  'nearest_historical_smiles': historical_keys[best]})
@@ -122,11 +168,15 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
                           r['diene_connectivity'] in selected_keys['diene'] for r in historical)
     configuration = {
         'ordered_role_features': '[ECFP6(ene), ECFP6(diene)]',
-        'fingerprint': {'radius': 3, 'bits_per_role': 2048, 'includeChirality': False},
+        'fingerprint': {'radius': 3, 'bits_per_role': 2048,
+                        'includeChirality': frozen['fingerprint']['includeChirality']},
+        'selection_identity': 'Specified stereoisomers retained; only identical isomeric graphs deduplicated',
+        'historical_similarity_fingerprint_chirality': False,
         'historical_stereo_missing_is_not_an_exclusion': True,
         'complete_cartesian_pairs': total, 'selected_ene': ne, 'selected_diene': nd,
         'zinc_pairs_sampled_without_replacement': samples, 'random_seed': seed,
         'all_historical_connectivity_pairs': len(historical), 'joint_unique_pairs': len(pair_rows),
+        'all_historical_stereochemical_pairs': len(historical_groups),
         'sampled_zinc_pairs_also_historical': overlap,
         'historical_pair_availability_in_frozen_selection': available_pairs,
         'molecule_connectivity_coverage': coverage, 'historical_prior_used_in_selection': False,
@@ -135,8 +185,10 @@ def prepare(selection: Path, history: Path, output: Path, *, samples: int = 1000
         'pairs_sha256': sha256(output / 'pairs.json'),
         'source_bindings': [{'path': str(p.resolve()), 'sha256': sha256(p)} for p in (
             selection / 'selection.json', selection / 'selected-ene.csv', selection / 'selected-diene.csv',
-            history / 'historical-connectivity-pairs.csv', history / 'historical-connectivity-substrates.csv')],
+            history / 'historical-connectivity-pairs.csv', history / 'historical-connectivity-substrates.csv',
+            history_pairs)],
         'renderer_preparation_code_sha256': sha256(Path(__file__)),
+        'inventory_source_bindings': list({b['path']: b for b in inventory_bindings}.values()),
     }
     dump(output / 'preparation.json', configuration)
     dump(output / 'combination-space.json', {
@@ -198,17 +250,21 @@ def render(output: Path) -> None:
         ax.set_ylabel(f'PC2 ({variance[1]:.1%})' if name == 'PCA' else f'{name} 2')
     legend = [Line2D([], [], marker='o', linestyle='', color=colors['stock'],
                      label=f'ZINC combinations: {data["zinc_pairs_sampled_without_replacement"]:,} sampled'),
-              Line2D([], [], marker='o', linestyle='', color=colors['computed'], label='Historical computed'),
-              Line2D([], [], marker='o', linestyle='', color=colors['experimental'], label='Historical experimental'),
-              Line2D([], [], marker='o', linestyle='', color=colors['computed'], markerfacecoloralt=colors['experimental'],
-                     fillstyle='left', label='Both historical source types')]
+              Line2D([], [], marker='o', linestyle='', color=colors['computed'], label='Historical computed')]
+    if masks['experimental'].any() or masks['mixed'].any():
+        legend.append(Line2D([], [], marker='o', linestyle='', color=colors['experimental'],
+                             label='Historical experimental'))
+    if masks['mixed'].any():
+        legend.append(Line2D([], [], marker='o', linestyle='', color=colors['computed'],
+                             markerfacecoloralt=colors['experimental'], fillstyle='left',
+                             label='Both historical source types'))
     if masks['shared'].any():
         legend.append(Line2D([], [], marker='o', linestyle='', markerfacecolor='none', color='#24866A',
                              label='Also present in sampled ZINC combinations'))
     fig.legend(handles=legend, loc='lower center', ncol=3, frameon=False, bbox_to_anchor=(0.5, 0.025))
     fig.suptitle('ZINC DA candidate combinations and historical substrate space', y=0.98, fontsize=16)
-    fig.text(0.5, 0.915, f'ECFP6, radius 3, 2,048 bits per role; stereo-independent connectivity; '
-             f'{data["all_historical_connectivity_pairs"]:,} historical pairs retained', ha='center', fontsize=11)
+    fig.text(0.5, 0.915, f'ECFP6, radius 3, 2,048 bits per role; chirality={data["fingerprint"]["includeChirality"]}; '
+             f'{data["all_historical_stereochemical_pairs"]:,} historical pairs retained', ha='center', fontsize=11)
     fig.subplots_adjust(left=0.055, right=0.985, top=0.83, bottom=0.25, wspace=0.28)
     for ext in ['png', 'svg', 'pdf']:
         fig.savefig(output / f'joint-ecfp6-projections.{ext}', dpi=240)
@@ -226,7 +282,8 @@ def render(output: Path) -> None:
                            'experimental': historical_alpha, 'mixed': historical_alpha,
                            'shared_outline': historical_alpha},
         'renderer_code_sha256': sha256(Path(__file__)),
-        'representation': 'Nonchiral ECFP6 concatenated by ordered role; shared joint fits',
+        'representation': 'Stereo-preserving substrate pairs; ECFP6 concatenated by ordered role; shared joint fits',
+        'fingerprint_chirality': data['fingerprint']['includeChirality'],
         'nonlinear_distances': 'Euclidean on the same 50 unwhitened PCA scores, not Tanimoto',
         'scope': 'Descriptive candidate structures; no reaction success or coverage proven by 2D proximity'})
 
@@ -236,13 +293,15 @@ def main() -> None:
     parser.add_argument('stage', choices=['prepare', 'project', 'render'])
     parser.add_argument('--selection', type=Path)
     parser.add_argument('--history', type=Path)
+    parser.add_argument('--history-pairs', type=Path)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--samples', type=int, default=100000)
     args = parser.parse_args()
     if args.stage == 'prepare':
-        if args.selection is None or args.history is None:
-            parser.error('prepare requires --selection and --history')
-        prepare(args.selection, args.history, args.out, samples=args.samples)
+        if args.selection is None or args.history is None or args.history_pairs is None:
+            parser.error('prepare requires --selection, --history and --history-pairs')
+        prepare(args.selection, args.history, args.out, samples=args.samples,
+                history_pairs=args.history_pairs)
     elif args.stage == 'project':
         project(args.out)
     else:

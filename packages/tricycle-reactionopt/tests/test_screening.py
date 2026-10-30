@@ -19,6 +19,7 @@ from tricycle_reactionopt.screening_rules import (  # noqa: E402
     diene_site_reason,
     site_equivalence_classes,
     terminal_alkyl_branches,
+    terminal_alkyl_radius,
 )
 
 
@@ -28,8 +29,8 @@ from tricycle_reactionopt.screening_rules import (  # noqa: E402
         ("C=C", "accepted", "no_reactive_substructure"),
         ("C=CCC", "accepted", "no_reactive_substructure"),
         ("C=CCCC", "long_terminal_alkyl", "long_terminal_alkyl"),
-        ("C=CC(C)C", "long_terminal_alkyl", "long_terminal_alkyl"),
-        ("C=CC(C)(C)C", "long_terminal_alkyl", "long_terminal_alkyl"),
+        ("C=CC(C)C", "accepted", "no_reactive_substructure"),
+        ("C=CC(C)(C)C", "accepted", "no_reactive_substructure"),
         ("C=CC=C", "classified_as_diene", "accepted"),
         ("C=C/C=C/CC", "classified_as_diene", "accepted"),
         ("C=C/C=C/CCC", "long_terminal_alkyl", "long_terminal_alkyl"),
@@ -45,7 +46,7 @@ from tricycle_reactionopt.screening_rules import (  # noqa: E402
         ("C=C[C@H](C)O", "accepted", "no_reactive_substructure"),
         ("C=C[C@@H](C)O", "accepted", "no_reactive_substructure"),
         ("C=CC#N", "accepted", "no_reactive_substructure"),
-        ("C=CC#C", "accepted", "no_reactive_substructure"),
+        ("C=CC#C", "too_many_ene_sites", "too_many_ene_sites"),
         ("C#C", "accepted", "no_reactive_substructure"),
         ("CC#CC", "accepted", "no_reactive_substructure"),
         ("CC#N", "no_reactive_substructure", "no_reactive_substructure"),
@@ -60,7 +61,7 @@ from tricycle_reactionopt.screening_rules import (  # noqa: E402
         ("C=C[N+](C)(C)CC(=O)[O-]", "accepted", "no_reactive_substructure"),
         ("c1ccccc1", "no_reactive_substructure", "no_reactive_substructure"),
         ("C1=CC=CC1", "classified_as_diene", "accepted"),
-        ("c1nncnn1", "classified_as_diene", "accepted"),
+        ("c1nncnn1", "too_many_diene_sites", "too_many_diene_sites"),
         ("c1ccc2cc3ccccc3cc2c1", "no_reactive_substructure", "no_reactive_substructure"),
         ("c1ccc2ccccc2c1", "no_reactive_substructure", "no_reactive_substructure"),
         ("C1=CC=CCC1", "classified_as_diene", "accepted"),
@@ -95,10 +96,68 @@ def test_branch_definition_is_independent_of_atom_order() -> None:
     assert [len(branch) for branch in terminal_alkyl_branches(reversed_mol)] == [3]
 
 
-def test_branched_limit_counts_all_carbons_not_longest_path() -> None:
-    decision = SubstrateScreener(ScreeningRules(max_alkyl_carbons=3)).evaluate("C=CC(C)(C)C")
-    assert decision.ene_reason == "long_terminal_alkyl"
-    assert len(decision.alkyl_branches[0]) == 4
+@pytest.mark.parametrize(('smiles', 'radius'), [
+    ('C=CC', 1), ('C=CCC', 2), ('C=CC(C)C', 2), ('C=CC(C)(C)C', 2),
+    ('C=CCCC', 3), ('C=CCC(C)C', 3), ('C=CCC(C)(C)C', 3),
+    ('C=COC(C)C', 2), ('C=COCCC', 3), ('C=CNCCC', 3),
+])
+def test_terminal_alkyl_radius_is_rooted_at_attachment(smiles: str, radius: int) -> None:
+    molecule = Chem.MolFromSmiles(smiles)
+    for candidate in (molecule, Chem.AddHs(molecule), Chem.RenumberAtoms(
+            molecule, list(reversed(range(molecule.GetNumAtoms()))))):
+        branches = terminal_alkyl_branches(candidate)
+        assert max(terminal_alkyl_radius(candidate, branch) for branch in branches) == radius
+    screener = SubstrateScreener(ScreeningRules())
+    reason = screener.evaluate(smiles).ene_reason
+    assert reason == ('accepted' if radius <= 2 else 'long_terminal_alkyl')
+
+
+def test_terminal_alkyl_radius_threshold_is_configurable() -> None:
+    assert SubstrateScreener(ScreeningRules(max_alkyl_radius=3)).evaluate(
+        'C=CCC(C)(C)C').ene_reason == 'accepted'
+    assert SubstrateScreener(ScreeningRules(max_alkyl_radius=1)).evaluate(
+        'C=CC(C)(C)C').ene_reason == 'long_terminal_alkyl'
+    assert SubstrateScreener(ScreeningRules(max_alkyl_radius=0)).evaluate(
+        'C=CC').ene_reason == 'long_terminal_alkyl'
+
+
+@pytest.mark.parametrize(('smiles', 'radius'), [
+    ('C=CC(F)(F)F', 1),
+    ('C=CC(F)(F)C(F)(F)F', 2),
+    ('C=CC(F)(F)C(F)(F)C(F)(F)F', 3),
+    ('C=CC(F)(C(F)(F)F)C(F)(F)F', 2),
+    ('C=CC(C(F)(F)F)(C(F)(F)F)C(F)(F)F', 2),
+    ('C=CCCCF', 3),
+    ('C=COC(F)(F)C(F)(F)C(F)(F)F', 3),
+    ('C=C/C=C/C(F)(F)C(F)(F)C(F)(F)F', 3),
+])
+def test_fluorinated_alkyl_carbon_layers(smiles: str, radius: int) -> None:
+    molecule = Chem.MolFromSmiles(smiles)
+    variants = (molecule, Chem.AddHs(molecule), Chem.RenumberAtoms(
+        molecule, list(reversed(range(molecule.GetNumAtoms())))))
+    for candidate in variants:
+        branches = terminal_alkyl_branches(candidate)
+        assert branches
+        assert all(candidate.GetAtomWithIdx(i).GetAtomicNum() == 6
+                   for branch in branches for i in branch)
+        assert max(terminal_alkyl_radius(candidate, branch) for branch in branches) == radius
+    decision = SubstrateScreener(ScreeningRules()).evaluate(smiles)
+    reason = decision.diene_reason if 'C=C/C=C/' in smiles else decision.ene_reason
+    assert reason == ('accepted' if radius <= 2 else 'long_terminal_alkyl')
+
+
+@pytest.mark.parametrize('smiles', [
+    'C=CCCCO', 'C=CCCCCl', 'C=CC(F)(F)C(F)(F)C(F)(F)O',
+    'C=CCCCCC=C', 'C=CC1(F)CCCCC1',
+])
+def test_fluoroalkyl_extension_preserves_other_branch_boundaries(smiles: str) -> None:
+    # Two attachments, a non-F functional terminus, and rings remain outside R07.
+    assert SubstrateScreener(ScreeningRules()).evaluate(smiles).ene_reason == 'accepted'
+
+
+def test_superseded_rules_are_not_reinterpreted() -> None:
+    with pytest.raises(InvalidRequestError, match='unsupported screening rules version'):
+        ScreeningRules(version='da-substrates-v7')
 
 
 @pytest.mark.parametrize('smiles', ['C1C=CC=C1', 'c1ccoc1', 'C=C/C=C/C=C'])
@@ -120,7 +179,8 @@ def test_historical_stereo_diagnostic_does_not_relax_zinc_acceptance() -> None:
     screener = SubstrateScreener(ScreeningRules())
     assert screener.evaluate('CC=CC').ene_reason == 'unspecified_stereo'
     assert screener.evaluate_historical_connectivity('CC=CC').ene_reason == 'accepted'
-    # Bypassing stereo must still expose the later ring rule for this diene role.
+    # Isolate the stereo/ring boundary from the project single-site cap.
+    screener = SubstrateScreener(ScreeningRules(max_ene_sites=2, max_total_sites=2))
     assert screener.evaluate('C=C1C=COC1C(O)C').diene_reason == 'unspecified_stereo'
     assert screener.evaluate_historical_connectivity('C=C1C=COC1C(O)C').diene_reason == 'constrained_endocyclic_exocyclic_diene'
 
@@ -156,12 +216,13 @@ def test_blocked_site_does_not_veto_a_second_valid_site() -> None:
     assert reasons == {'accepted', 'constrained_endocyclic_exocyclic_diene'}
     assert all(diene_site_reason(molecule, path) == diene_site_reason(molecule, path[::-1])
                for path in paths)
-    assert screener.evaluate_historical_connectivity(smiles).diene_reason == 'accepted'
+    sites = screener.reactive_sites(Chem.MolFromSmiles(smiles))
+    assert sites.diene and 'constrained_endocyclic_exocyclic_diene' in sites.blocked_diene_reasons
 
 
 @pytest.mark.parametrize('smiles', ['C=C1C=COC1', 'C=C1C=COC1=O', 'C=C1C=CCCCC1'])
 def test_constrained_site_gate_is_local_and_not_a_ring_size_threshold(smiles: str) -> None:
-    decision = SubstrateScreener(ScreeningRules()).evaluate_historical_connectivity(smiles)
+    decision = SubstrateScreener(ScreeningRules(max_ene_sites=2, max_total_sites=2)).evaluate_historical_connectivity(smiles)
     assert decision.diene_reason == 'constrained_endocyclic_exocyclic_diene'
 
 
@@ -169,7 +230,9 @@ def test_constrained_site_gate_is_local_and_not_a_ring_size_threshold(smiles: st
     "payload",
     [
         {},
-        {"source_dir": "data", "rules": {"max_alkyl_carbons": True}},
+        {"source_dir": "data", "rules": {"max_alkyl_radius": True}},
+        {"source_dir": "data", "rules": {"max_alkyl_radius": -1}},
+        {"source_dir": "data", "rules": {"max_alkyl_carbons": 2}},
         {"source_dir": "data", "max_records": 0},
         {"source_dir": "data", "input_glob": "../*.smi"},
         {"source_dir": "data", "max_heavy_atoms": 10},
@@ -179,6 +242,10 @@ def test_constrained_site_gate_is_local_and_not_a_ring_size_threshold(smiles: st
         {"source_dir": "data", "rules": {"version": "da-substrates-v2"}},
         {"source_dir": "data", "rules": {"version": "da-substrates-v3"}},
         {"source_dir": "data", "rules": {"version": "da-substrates-v4"}},
+        {"source_dir": "data", "rules": {"version": "da-substrates-v5"}},
+        {"source_dir": "data", "rules": {"version": "da-substrates-v6"}},
+        {"source_dir": "data", "rules": {"max_total_sites": True}},
+        {"source_dir": "data", "rules": {"max_total_sites": 0}},
         {"source_dir": "data", "rules": {"max_ene_sites": True}},
         {"source_dir": "data", "rules": {"max_diene_sites": 0}},
         {"source_dir": "data", "rules": {"allowed_elements": ["C", "Br"]}},
@@ -292,9 +359,9 @@ def test_streaming_uses_revised_ring_and_triple_scope(tmp_path: Path) -> None:
     with (destination / 'ene.csv').open() as stream:
         assert [row['zinc_id'] for row in csv.DictReader(stream)] == ['04', '05']
     with (destination / 'diene.csv').open() as stream:
-        assert [row['zinc_id'] for row in csv.DictReader(stream)] == ['01', '02']
+        assert [row['zinc_id'] for row in csv.DictReader(stream)] == ['01']
     assert result['complete'] is True
-    assert result['rules']['version'] == 'da-substrates-v5'
+    assert result['rules']['version'] == 'da-substrates-v8'
 
 
 def test_bad_record_preserves_failure_evidence(tmp_path: Path) -> None:
@@ -312,8 +379,7 @@ def test_bad_record_preserves_failure_evidence(tmp_path: Path) -> None:
 
 def test_diene_doubles_are_not_independent_ene_sites_and_roles_are_exclusive():
     screener = SubstrateScreener(ScreeningRules())
-    for smiles, counts in [('C=CC=C', (0, 1)), ('C=C/C=C/C=C', (0, 1)),
-                           ('C=C/C=C/OCC=C', (1, 1)), ('C=C/C=C/OC(C=C)C=C', (1, 1))]:
+    for smiles, counts in [('C=CC=C', (0, 1)), ('C=C/C=C/C=C', (0, 1))]:
         decision = screener.evaluate(smiles)
         assert (decision.ene_site_count, decision.diene_site_count) == counts
         assert (decision.ene_reason, decision.diene_reason) == ('classified_as_diene', 'accepted')
@@ -334,6 +400,32 @@ def test_site_limits_reject_the_whole_molecule_and_count_inequivalent_sites():
     assert len(sites.diene) == 2 and not sites.ene
     assert sites.diene_site_count == 1
     assert {frozenset(path) for path in sites.diene} == {frozenset(range(4))}
+
+
+@pytest.mark.parametrize(('smiles', 'counts', 'reason'), [
+    ('C=CC(C=C)C=C', (1, 0), 'accepted'),
+    ('C=C/C=C/C=C', (0, 1), 'accepted'),
+    ('C=CCOC=C', (2, 0), 'too_many_ene_sites'),
+    ('c1nncnn1', (0, 2), 'too_many_diene_sites'),
+    ('C=C/C=C/OCC=C', (1, 1), 'too_many_total_sites'),
+    ('C=C/C=C/OC(C=C)C=C', (1, 1), 'too_many_total_sites'),
+])
+def test_project_requires_exactly_one_site_class_in_total(smiles, counts, reason):
+    decision = SubstrateScreener(ScreeningRules()).evaluate(smiles)
+    assert (decision.ene_site_count, decision.diene_site_count) == counts
+    if reason == 'accepted':
+        role = 'ene' if counts[0] else 'diene'
+        assert getattr(decision, f'{role}_reason') == reason
+        assert sum(counts) == 1
+    else:
+        assert decision.ene_reason == decision.diene_reason == reason
+
+
+def test_total_class_bound_is_serialized_and_enforced_separately():
+    rules = ScreeningRules(max_ene_sites=2, max_diene_sites=2, max_total_sites=1)
+    assert ScreeningRules.from_mapping(rules.to_dict()) == rules
+    decision = SubstrateScreener(rules).evaluate('C=C/C=C/OCC=C')
+    assert decision.ene_reason == decision.diene_reason == 'too_many_total_sites'
 
 
 @pytest.mark.parametrize(('smiles', 'ene', 'diene'), [

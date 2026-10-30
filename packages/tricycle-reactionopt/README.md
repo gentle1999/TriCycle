@@ -2,15 +2,25 @@
 
 `tricycle-reactionopt` builds a ReactionOpt profile from strictly validated mapped reaction SMILES. Parsing feeds three independent branches: reactant conformer sampling, product conformer sampling, and a RitS pipeline that generates, filters, clusters, and selects TS conformers from mapped reaction connectivity.
 
-`reactionopt.enumerate-da` also generates fully atom-mapped Diels–Alder reaction SMILES candidates from multiple ene/diene substrate pairs and writes `mapped-reactions.csv`. By default, it preserves specified input E/Z constraints and enumerates unspecified, noninvertible product stereocenters. Invertible atoms receive no product stereochemical annotation and are not enumerated as separate stereoisomers. This step only creates candidate lists; it neither creates nor submits calculation jobs automatically. See the [reactionopt-enumerate-da skill](../../.agents/skills/reactionopt-enumerate-da/SKILL.md) and `configs/example-reactionopt-da-enumerate-request.toml`.
+For the maintained prospective ZINC recipe, configuration order, frozen-data
+handoff, and rebuild boundaries, start with
+[ZINC target-space generation](../../docs/zinc-target-space.md).
+
+`reactionopt.enumerate-da` also generates fully atom-mapped Diels–Alder reaction SMILES candidates from multiple ene/diene substrate pairs and writes `mapped-reactions.csv` plus a same-stem `.audit.json` traversal record. By default, it preserves specified input E/Z constraints and enumerates unspecified, noninvertible product stereocenters. Invertible atoms receive no product stereochemical annotation and are not enumerated as separate stereoisomers. This step only creates candidate lists; it neither creates nor submits calculation jobs automatically. See the [reactionopt-enumerate-da skill](../../.agents/skills/reactionopt-enumerate-da/SKILL.md) and `configs/example-reactionopt-da-enumerate-request.toml`.
 
 `reactionopt.screen-substrates` screens mounted ZINC stock files into ene/diene
-collections using versioned chemical rules, including a bound on terminal alkyl
+collections using versioned chemical rules, including a rooted-radius bound on terminal alkyl
 substituents without a heavy-atom limit or requirement that molecules be locally symmetric. The current policy excludes
 benzene-ring sites and caps independent ene and accepted diene symmetry-class counts. It preserves source records
 and hashes, reports exclusion counts, and performs no 3D sampling or reaction
 enumeration. See the [rulebook](../../docs/substrate-screening.md) and
 [operating skill](../../.agents/skills/reactionopt-screen-substrates/SKILL.md).
+The alkyl gate uses `max_alkyl_radius`: the external attachment is layer zero
+and the first branch carbon is layer one. With radius two, ethyl, isopropyl
+and tert-butyl pass, while propyl fails; total branch carbon count is unrestricted.
+The saturated acyclic branch includes C/H/F trees: partial and full fluorination
+do not interrupt the carbon skeleton. H/F atoms do not add radius layers;
+CF3 and C2F5 tails pass, whereas n-C3F7 tails fail at radius two.
 `screening_rules.py` owns the graph predicates; `screening.py` owns the typed
 request and streaming file execution; `screening_parallel.py` owns spawned
 file workers and deterministic merging. Optional `workers` enables parallel full
@@ -24,11 +34,32 @@ Full-molecule symmetry merges equivalent bonds and paths, preserving isotopes,
 charges and specified stereochemistry; reversed diene paths are also merged.
 `ScreeningSites` retains every raw accepted path plus `ene_classes` and
 `diene_classes`; its count properties and CSV counts report equivalence classes. Both
-symmetry-inequivalent site counts must be at most two in the project request, and molecules with
+per-role caps and `max_total_sites` are one in the project request. Exactly one
+class in total is required: ene `(1,0)` or diene `(0,1)`. Mixed `(1,1)` molecules
+are rejected even though each per-role bound is met. Molecules with
 accepted diene sites enter only the diene collection. Unrelated rings do not veto the molecule, and no
 scaffold-specific whitelist is required. O/S reacting atoms remain outside
-scope. This screening change does not extend the separate double-bond DA
-enumeration template to alkynes; see the rulebook for exact boundaries.
+scope. The product enumerator now consumes these same accepted sites, including
+C≡C dienophiles, and enforces exactly one exclusive role class. `diels_alder.py`
+owns canonical graph construction, all raw-path/orientation traversal, atom
+mapping and stereo-aware product deduplication; `da_stereo.py` owns site-local
+suprafacial parity constraints. The canonical Kekulé graph is fixed before
+explicit hydrogen addition to prevent resonance-dependent path mismatches.
+
+The enumeration schema `tricycle.reactionopt/da-candidates-v2` adds reacting atom
+maps and ene bond order to CSV rows, and records expected/visited pathways and
+stereo assignments in the audit sidecar. Defaults traverse all recognized
+assignments; explicit limits mark outputs incomplete. `max_products_per_pair`
+counts raw site/orientation pathways, and `max_isomers_per_product` counts
+attempted stereo assignments per pathway, both before final deduplication.
+Original atom identities, explicit hydrogens, spectator fragments and remote
+specified non-invertible stereo are conserved. The existing invertible-center
+exception still applies. Equivalent mappings collapse to one product,
+while distinct stereoisomers remain separate. Only the shared site policy and
+exclusive role counts are required at this boundary; ZINC population gates are
+not reapplied implicitly. Primary [4+2] graph completeness is not evidence of
+reactivity, conformer completeness or downstream elimination coverage. See the
+[enumeration skill](../../.agents/skills/reactionopt-enumerate-da/SKILL.md).
 
 RitS is a reaction-level TS generator consuming mapped reaction connectivity directly. Reactant conformers, product conformers, and RitS TS structures remain independent until final profile assembly. The implementation does not use the original ReactionOpt product-backward, `4+2` stretching, or other legacy TS-guess strategies.
 
@@ -314,15 +345,17 @@ See [`configs/example-reactionopt-profile-request.toml`](../../configs/example-r
 ## Unsupervised substrate collection selection
 
 `substrate_selection.py` selects actual stock molecules from a complete strict
-screening result. It groups accepted records by stereo-independent connectivity,
-preserves the first strict stock stereoisomer and its provenance, and weights
-unique connectivities equally. Nonchiral radius-three ECFP bit vectors are
+screening result. It groups accepted records by canonical isomeric SMILES,
+retaining distinct specified enantiomers, diastereomers and E/Z forms. Only
+identical stereoisomer graphs share duplicate-source counts. Each distinct
+stereoisomer is weighted equally. Chirality-aware radius-three ECFP bit vectors are
 clustered using sparse BisectingKMeans with Euclidean distance. Each cluster
-contributes its actual nearest-centroid molecule, with stable connectivity-order
-tie breaking. This is not Tanimoto/Butina clustering.
+contributes its actual nearest-centroid molecule, with stable isomeric-SMILES
+order breaking ties. This is not Tanimoto/Butina clustering.
 
 The request specifies `screening_dir`, `output_dir`, `ene_count`, `diene_count`,
-`random_seed`, `fingerprint_bits`, `fingerprint_threads`, `n_init` and `max_iter`.
+`random_seed`, `fingerprint_bits`, `fingerprint_threads`, `fingerprint_chirality`,
+`n_init` and `max_iter`. `fingerprint_chirality` defaults to true.
 It accepts no historical-reference or anchor input. Selection lists and source
 hashes are frozen before an offline historical comparison can read them. The
 original accepted records remain in the screening outputs; clustering does not
@@ -335,12 +368,125 @@ python -m tricycle_reactionopt.substrate_selection /path/to/request.toml --live
 ```
 
 The first command plans without reading the screened collection. Live selection
-requires a fresh output directory and writes connectivity pools, sparse ECFP6
+requires a fresh output directory and writes stereoisomer pools, sparse ECFP6
 matrices, cluster assignments/centers, selected CSVs with reaction-site counts, and a source-bound selection
-record. Failed selections preserve their error state; completed outputs are
+record. CSVs contain both `isomeric_smiles` (selection identity) and
+`connectivity_smiles` (stereo-independent historical matching); pool reports
+separate stereoisomer and connectivity counts. Fixed-size clustering does not
+guarantee selecting every stereoisomer of a connectivity. Failed selections preserve their error state; completed outputs are
 never overwritten. The separate analysis environment provides the pinned
 `chemical-space` group for a reproducible selection/projection workflow.
 
 The selected role pools must have disjoint connectivity identities before the
 selection is frozen. Original source provenance and strict revalidation remain
 mandatory; historical molecules cannot supply selection anchors.
+
+## Structural substrate classes
+
+`substrate_classes.py` owns site-bound structural labels and the versioned
+672-cell primary catalog. `classify_substrates.py` annotates complete screened or frozen
+stereoisomer pools using these runtime predicates and bounded file workers.
+It preserves every candidate and its provenance, annotates the previous selected
+lists without replacing them, and performs no new sampling. See the
+[classification contract and procedure](../../docs/substrate-classification.md).
+
+Classification accepts exactly one input kind: `screening_dir` for a complete
+current strict scan, or `pool_dir` for complete frozen stereoisomer pools. Direct
+screening input deduplicates only identical canonical isomeric graphs using the
+shared native pool builder, retains duplicate provenance counts and specified
+stereo, and performs no preliminary clustering or representative selection.
+Rule, RDKit, source hash and conservation checks precede downstream sampling.
+Use `configs/zinc-substrate-classification.toml` for the current input binding.
+
+## Stratified MaxMin substrate selection
+
+`stratified_substrate_selection.py` selects directly from a successful complete
+structural classification. It is a separate selection policy from centroid
+clustering: class quotas use a capped minimum followed by square-root weighting,
+and each class uses RDKit MaxMin with Tanimoto distance on chiral ECFP6. It has no
+historical-reference input and does not change the classified candidate pools.
+
+The TOML request specifies `classification_dir`, a fresh `output_dir`,
+`ene_count`, `diene_count`, `minimum_per_class`, `random_seed`, `fingerprint_bits`,
+`fingerprint_chirality`, `workers` and `batch_size`. See
+[`configs/zinc-stratified-maxmin-selection.toml`](../../configs/zinc-stratified-maxmin-selection.toml).
+Planning does not read classification inputs:
+
+```bash
+python -m tricycle_reactionopt.stratified_substrate_selection /path/to/request.toml
+python -m tricycle_reactionopt.stratified_substrate_selection /path/to/request.toml --live
+```
+
+For inventory N in a class, the base quota is `min(minimum_per_class,N)`.
+Remaining seats use fixed weights `sqrt(N-base)`. Saturated classes are capped
+and their excess redistributed before deterministic largest-remainder rounding;
+class IDs break exact remainder ties. A target below the sum of base quotas or
+above total inventory fails. Empty theoretical cells receive no seats.
+
+Candidates are ordered by canonical isomeric SMILES. Independent 31-bit class
+seeds are derived from SHA256 of `random_seed:role:class_id`, so process scheduling
+cannot change selection. Classes run in separate processes, with one fingerprint
+thread each. When a quota equals inventory, all members remain in lexical order;
+otherwise `LazyBitVectorPick` returns their MaxMin selection order. Fingerprint
+collisions never merge molecular records. Distinct stereoisomers remain separate
+candidates, although a limited quota need not retain every stereo form.
+
+Outputs include all theoretical class quotas, selected role CSVs and per-class
+checkpoints, and `selection.json` binding inputs, code, RDKit, method and output
+hashes. Selected rows retain ZINC/source provenance and primary class IDs,
+pick rank, class seed, minimum distance to earlier picks, and ECFP6 on-bit indices.
+The first CSV column is the original `zinc_id`; synthetic hash `structure_id`
+and nested `features_json` values from source pools are omitted. Detailed
+classification features remain in the classified source pool.
+Molecular uniqueness still uses canonical
+isomeric SMILES, preserving distinct source stereoisomers.
+The first pick has no earlier-pick distance. For all-member classes the reported
+distances refer to lexical order, not a MaxMin trajectory. Strict admission and
+class membership are revalidated on every selected original stock molecule.
+Failure preserves partial class outputs; restart requires a fresh output.
+Selection is frozen before historical comparison, and the original classification
+and prior selected lists remain unchanged. No extra clustering dependencies are
+required. This output uses `stratified-substrate-selection-v1`; consumers must
+explicitly support this schema rather than treating it as centroid-cluster output.
+
+## Post-screening heavy-atom tail truncation
+
+`substrate_sizes.py` profiles complete classified inventories and applies an
+explicit or empirical-percentile heavy-atom cap after chemical admission and before class counts and
+sampling quotas are recomputed. All molecular fragments contribute to RDKit
+`GetNumHeavyAtoms`; explicit or isotopic hydrogens do not count. The gate retains
+`heavy_atom_count <= cap`, including all ties at the boundary. A profiling
+percentile uses the inverse empirical CDF (nearest-rank) of distinct admitted
+stereoisomers within each role. Percentile ties can retain more than the nominal
+fraction. For automatic role-specific P95, set `quantile_probability = 0.95` in
+[`configs/zinc-heavy-atom-truncation.toml`](../../configs/zinc-heavy-atom-truncation.toml).
+
+```bash
+python -m tricycle_reactionopt.substrate_sizes profile \
+  --classification /path/to/full-classification --out /path/to/new-profile --live
+python -m tricycle_reactionopt.substrate_sizes truncate /path/to/truncation.toml
+python -m tricycle_reactionopt.substrate_sizes truncate /path/to/truncation.toml --live
+```
+
+Without `--live`, both commands plan without opening source collections. The
+truncation request has `classification_dir`, a fresh `output_dir`, and `workers`.
+Choose either `quantile_probability` in `(0,1]` or both explicit
+`ene_max_heavy_atoms` and `diene_max_heavy_atoms`; mixed modes are rejected.
+Percentile mode recomputes both caps from the complete current admitted role
+inventories on every run, rejects already size-truncated input, and records
+the full histograms and derived caps. It never reuses a previous inventory cap. Frozen source hashes,
+classification predicates and RDKit must match. Retained molecular graphs and
+their site-bound class labels are unchanged, so verified labels are reused;
+this is equivalent to classifying the retained graphs after size truncation.
+Recompute the complete class-count table, including zero cells, and quotas from
+the retained population. Never reuse the pre-truncation class proportions.
+
+Outputs are a new classified SQLite pool with per-molecule `heavy_atom_count`,
+a source-row-bound `sizes` table covering every original candidate, complete and
+nonempty class-count tables, and `classification.json` recording role-specific
+removed/retained counts, caps, provenance and hashes. Existing full inventories
+and selected lists remain unchanged. Point the stratified selection request at
+this new classification directory; the selected CSVs include heavy-atom counts
+for direct size verification. This post-screening population gate does not alter
+the versioned chemical screening predicates. Failures preserve partial outputs;
+recovery requires a fresh destination.
