@@ -3,6 +3,136 @@
 These modules prepare retrospective, source-bound inventories. They do not decide
 runtime sampling eligibility or alter project screening rules.
 
+### Independent chemical dimensions relative to the screened pool
+
+`substrate_marginals.py` aggregates each chemical dimension independently from
+the complete P95 pool's frozen feature records. It also joins the final selection
+to those same records and annotates distinct historical role-specific molecules
+using the frozen runtime classifier. It does not cross-product dimensions or
+change site admission. Unassignable historical molecules remain in every
+denominator and receive explicit `Unassigned` bins; detailed reasons are retained.
+The full Cartesian candidate pool has the same role marginals as its constituent
+molecular pools, so no pair enumeration or random sampling is required.
+
+The six dimensions are core atom/bond types, direct core-external heavy-atom
+connections, non-ring external connections, core ring-bond count, core aromaticity,
+and site-attached functional groups. The last dimension is nonexclusive.
+`substrate_marginals_report.py` exports grouped percentage bars and percentage-point
+differences from the screened baseline, with ene and diene separated. All other
+dimensions conserve 100%, including unresolved historical assignments.
+
+```bash
+PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricycle-reactionopt/src uv run --project analysis --locked python -m analysis.literature.substrate_marginals prepare configs/da-substrate-marginals.toml
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.substrate_marginals render /path/to/output
+```
+
+Preparation requires a fresh output directory and validates frozen source,
+classifier and RDKit bindings. Reports, figures, dimension counts, annotation
+coverage, captions and manifests go under `reports/`. Validate marginal counting,
+explicit unresolved categories and baseline differences with
+`tests/analysis/test_substrate_marginals.py`. A supported structural site does
+not establish which atoms reacted in a historical observation.
+
+### Combinatorial pair spaces
+
+`pair_space.py` consumes a checksum-bound molecular projection snapshot and its
+retained historical pairs. It samples ordered Cartesian pair indices without
+materializing the full product. Stock and screened pairs are two-stage samples
+conditional on the existing random molecular inventories; selected pairs sample
+the full frozen selection product. Historical pairs are included once each and
+are never Cartesian-completed. The unrestricted stock product is a structural
+background, not an eligible reaction pool.
+
+Configure paths, sample size, clustering and reducer settings in
+`configs/da-pair-space.toml`. The pair PCA and UMAP fit only the sampled stock
+pairs, using ordered concatenated chiral ECFP6 fingerprints. They are separate
+from the single-molecule reducers. Structural heatmaps use one stock-trained
+MiniBatchKMeans partition of the existing molecular PCA scores on both axes.
+Candidate heatmaps are outer products of role cluster counts; historical
+heatmaps preserve actual pair associations. Selected heatmap counts are exact
+for the full selected product; stock and screened heatmaps are sample estimates.
+
+```bash
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.pair_space prepare configs/da-pair-space.toml
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.pair_space project /path/to/output
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.pair_space render /path/to/output
+```
+
+Preparation requires a fresh output directory and completed fits are immutable.
+`pair_space_report.py` renders a two-row, five-column PCA/UMAP comparison with
+stock backgrounds in columns 2–4 and all spaces in column 5, plus four normalized
+cluster heatmaps. Scatter panels show every sampled pair without density
+normalization; overlapping groups can obscure earlier points. Outputs in `reports/` include PNG/SVG/PDF figures, pair
+identities and coordinates, counts, models, provenance, sampling diagnostics,
+captions, quality records and a figure bundle. Validate Cartesian sampling,
+role order and preservation of historical associations with
+`tests/analysis/test_pair_space.py`; stock-only fitting is covered by
+`tests/analysis/test_molecular_projection.py` and actual model checks.
+
+### Molecular spaces in a stock-trained reference
+
+`molecular_projection.py` samples the complete mounted ZINC inventory and the
+frozen, P95-truncated screened pools, then includes every final selected and
+recoverable historical role-specific molecule. It uses single-molecule chiral
+ECFP6 features. Ene and diene are analyzed separately in the same stock-fitted
+coordinate system; their fingerprints are never concatenated. The historical
+input is an explicit retained release with computational records only.
+
+Configure input snapshots, output, random sample sizes, seeds, fingerprint and
+reducer settings in `configs/da-molecular-projection.toml`. Paths resolve against
+the working directory. ZINC is sampled uniformly over inventory records before
+canonical graph deduplication; screened pools are sampled uniformly over their
+unique canonical isomeric graphs. Disjoint audit samples describe descriptor
+agreement, and full screened class counts provide a population comparison.
+These diagnostics do not prove identical distributions or rare-motif coverage.
+
+```bash
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.molecular_projection prepare configs/da-molecular-projection.toml
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.molecular_projection project /path/to/output
+uv run --project analysis --group chemical-space --locked python -m analysis.literature.molecular_projection render /path/to/output
+```
+
+Preparation verifies source-file and selection bindings. Both PCA and UMAP fit
+only the valid unique graphs from the stock training sample; all other graphs
+use `transform`. Canonical molecular identity joins groups to one coordinate
+row, so overlapping memberships cannot produce different positions. UMAP uses
+Euclidean distances in stock-fitted, unwhitened PCA space. Preserved source stereo
+does not imply that unspecified historical stereochemistry has been inferred.
+No screening, selection, model-training or reaction-calculation protocol changes
+are made. Preparation needs a fresh output directory, and completed reducer fits
+cannot be overwritten.
+
+`molecular_projection_report.py` owns the plots and comparison report. It exports
+five figures: one for each of the four spaces and a fifth overlaying all spaces.
+Each figure uses ene/diene rows and PCA/UMAP columns. The first shows ZINC alone;
+the second, third and fourth overlay their named space on a gray ZINC background;
+the fifth overlays all four spaces. The common unrestricted stock reference is
+repeated in both role rows of the stock figure. PNG/SVG/PDF exports go under
+`figures/five-space-comparison/`, with shared axis bounds, a coordinate
+table, captions and alt text, sample audits, reference-distance diagnostics,
+model objects and checksum manifests. Read joblib models only from trusted local
+artifacts in the recorded environment. Plot density is descriptive because
+groups differ in sample size. Validate stock-only fitting, sample disjointness,
+role isolation and graph identity with `tests/analysis/test_molecular_projection.py`.
+The combined figure `combined-five-spaces` places the five views in columns,
+with ene PCA, ene UMAP, diene PCA and diene UMAP as four rows. It is rendered
+directly from saved coordinates, preserving native vector labels and common axes.
+
+The current historical DA reference includes computational observations only.
+Experimental literature observations are excluded from the reference space and
+its coverage denominators because their literature coverage is incomplete.
+Use the computational retained release for new connectivity, structure and joint
+ZINC comparisons. Mixed-source papers and pairs retain only computational records;
+experimental kinetics compilations are excluded even if an export calls them
+`Computed`. This scope does not imply exhaustive computational-literature coverage.
+Existing mixed-source reports remain historical evidence, not the current reference.
+Shared observation records now contribute only to their earliest publication.
+After attribution, exclude publications with at most 20 recoverable ordered
+substrate pairs. This threshold counts source stereochemical pairs, not
+stereo-stripped connectivity pairs. Independent calculations of the same pair
+remain distinct records. Excluding an early paper does not transfer its records
+to a later paper. Nonpublication repository locators remain provenance only.
+
 `connectivity_coverage.py` builds the primary historical reference with stereo
 removed on both sides while retaining isotopes, formal charge, fragments and
 bond orders. Ordered roles remain separate. It exports source stereo variants
@@ -95,7 +225,7 @@ Outputs include all reaction rows with separate catalyst decisions, evidence
 records, per-source counts, an English Markdown report and an audit. Validate
 the decision boundary with `tests/analysis/test_da_catalyst_review.py`.
 
-`retained_release.py` publishes only `include_data` observations from an existing
+`retained_release.py` publishes only computational `include_data` observations from an existing
 catalyst review when uncertain records are to be removed. It writes one current
 reaction CSV, fresh per-publication counts, and a Markdown report. Excluded
 observations and reconstructed input candidates go to a separate audit directory.
@@ -107,8 +237,18 @@ uv run --project analysis --locked python -m analysis.literature.retained_releas
   --source-review /path/to/reaction-catalyst-review.csv \
   --bibliography /path/to/paper-contributions.json \
   --projections /path/to/existing-projections \
+  --publication-policy configs/da-historical-publication-policy.json \
   --out /path/to/new-retained-report --exclusions /path/to/excluded-record-audit
 ```
+
+The publication policy sets `minimum_pairs` (inclusive) and verified
+`publication_dates` entries containing ISO `date` and evidence `source` URL.
+Bibliography years resolve cross-year order; shared same-year citations require
+full dates, and missing dates or tied earliest dates stop processing for review.
+The report records the policy and source hash. Exclusion outputs preserve the
+original records, per-record attribution and per-publication scope decisions.
+Omitting the policy reproduces the computational-only inventory before this
+publication filter; current reference builds must supply the configured policy.
 
 The renderer's `--retained-records /path/to/reactions.csv` option removes absent
 observation IDs and recomputes all pair provenance and source memberships. It
@@ -130,6 +270,9 @@ source colors: experimental and computational. Reconstructed enumerated inputs
 share the computational color. Pairs with both source types use two-color
 markers, and legend counts report nonexclusive memberships. Original inventory
 categories and evidence status remain preserved independently of display colors.
+For computational-only references, legends and captions describe computational
+data only, with no empty experimental category or dual-source explanation.
+Joint ZINC plots likewise omit historical source categories absent from the data.
 
 The role-specific radius-three, 2048-bit Morgan fingerprints include chirality
 and are concatenated to 4096 bits. Centered, unwhitened PCA is fitted without
@@ -374,6 +517,76 @@ is not invented. Stereo-independent coverage and nonchiral retrospective
 similarity remain separate diagnostics, never selection inputs. The stage
 audit reports distinct stereoisomers as well as distinct connectivities.
 
+### Structural class proportion figures
+
+`class_distributions.py` reads a completed structural-classification report,
+verifies its count-table hash, and plots proportions of distinct admitted
+stereoisomers separately within each role. Source-row duplicates are not weights.
+Run with the existing analysis plotting environment:
+
+```bash
+uv run --project analysis --locked python -m analysis.literature.class_distributions \
+  --classification /path/to/completed-classification-report \
+  --out /path/to/new-distribution-report
+```
+
+Outputs include the complete theoretical-cell proportion table (including zero
+counts), a top-class overview with an explicit pooled remainder, structural
+feature marginals, full paginated class bars, and a logarithmic rank-abundance
+plot with a rank-to-class lookup. Percentages are descriptive counts of the fixed
+snapshot; no uncertainty model or sampling weights are introduced. Plotting does
+not change screening, classification, stereoisomer identity, or frozen selection.
+Validate denominators, tail conservation and duplicate-ID rejection with
+`tests/analysis/test_class_distributions.py`.
+
+### Illustrated end-to-end substrate workflow report
+
+`process_report.py` consumes the completed native screening summary, full and
+actual-P95-truncated classifications, the frozen class-stratified MaxMin sample,
+its independent validation, and matching joint projections and molecular atlases.
+Source-row prefixes come from authoritative first outcomes; the combined site
+gate is reported jointly instead of inventing separate sub-gate counts. Full
+heavy-atom histograms and derived cutoffs come from the current truncation record. Configure the explicit source directories and
+a fresh report output in `configs/da-substrate-process-report.toml`, then run:
+
+```bash
+uv run --project analysis --locked python -m analysis.literature.process_report \
+  configs/da-substrate-process-report.toml
+```
+
+The report includes source-bound cumulative counts, site/role logic, illustrative
+RDKit molecular drawings, full-pool heavy-atom histograms and CDF cutoffs,
+post-truncation structural distributions, quotas and MaxMin logic, and frozen
+historical-overlap evidence. Flowcharts are exported with Matplotlib and supplied
+as editable Mermaid sources. Quantitative plots use the existing analysis
+environment and snapshot denominators; no scientific runtime, admission rule,
+candidate identity or selected membership is changed. Keep source rows,
+stereoisomers, connectivity identities, raw sites, inequivalent site classes and
+primary categories distinct when reviewing the output. Review generated images,
+captions, links and text-layout evidence before packaging the report.
+
+### Selected class examples with accepted-site highlights
+
+`selected_class_atlas.py` draws the first two frozen within-class pick ranks for
+every occupied primary class, separately for ene and diene. Singleton classes
+remain singleton panels. It validates the source freeze, runtime predicates,
+strict admission and primary class, then highlights all accepted raw sites in
+the molecule's one symmetry-inequivalent class. Canonical drawing graphs match
+the runtime atom-index convention; stereo is retained. Ene sites are blue,
+diene cores teal, and diene central single bonds orange.
+
+```bash
+PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricycle-reactionopt/src \
+uv run --project analysis --locked python -m analysis.literature.selected_class_atlas \
+  --selection /path/to/frozen-stratified-selection --out /path/to/new-atlas
+```
+
+Outputs include separate paged PDF/PNG/SVG and searchable role galleries,
+individual native molecular SVG/PNG drawings, a ZINC-ID/SMILES/class index, and
+canonical atom/path highlighting diagnostics. Paged exports embed raster
+depictions with vector page text; individual SVGs preserve vector chemistry.
+This is visual inspection of existing samples, not a new selection or evidence
+of DA reactivity. Original selected tables and freeze hashes remain unchanged.
 
 Joint ZINC projection preparation accepts both frozen stereoisomer centroid
 selections and the explicit stratified MaxMin selection schema. The latter
@@ -403,3 +616,8 @@ PYTHONPATH=packages/tricycle-core/src:packages/tricycle-rits/src:packages/tricyc
 Use a fresh output directory for every audit; input, code and result hashes are
 recorded. This is representative combination validation, not enumeration of
 every pair in the selected Cartesian space.
+
+`da_enumeration_report.py AUDIT_DIR REPORT_DIR` verifies the completed audit's
+source/output hashes, creates an English Markdown validation report, and draws
+all primary products of expanded-scope molecular examples with RDKit. Report
+outputs belong under `reports/`; a fresh report directory is required.

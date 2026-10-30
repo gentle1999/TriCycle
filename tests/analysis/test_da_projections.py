@@ -11,6 +11,7 @@ from analysis.literature.projections import (
     source_categories,
     source_type,
 )
+from analysis.literature.retained_release import computational_records, publication_scope
 
 
 def test_retained_subset_removes_excluded_provenance_and_keeps_saved_pair_indices():
@@ -43,6 +44,64 @@ def record(identifier, **changes):
         'ene_smiles': 'C=C', 'diene_smiles': 'C=CC=C',
         'sources': 'https://doi.org/source-a', **changes,
     }
+
+
+def test_computational_release_excludes_experiments_and_trims_shared_pair_sources():
+    rows = [
+        record('qm', sources='computed-paper'),
+        record('exp', data_type='Experimental', sources='experiment-paper'),
+        record('kinetics', method_and_reference='Experimental kinetics compilation'),
+        record('input', evidence_status='enumerated_input_not_verified_computation'),
+        record('pending', catalyst_only_eligibility='catalyst_confirmation_pending'),
+        record('catalytic', catalyst_only_eligibility='exclude_catalytic'),
+        record('exp-only', data_type='Experimental', ene_smiles='CC=C'),
+    ]
+    rows = [{'catalyst_only_eligibility': 'include_data', **row} for row in rows]
+    kept = computational_records(rows)
+    assert [row['record_id'] for row in kept] == ['qm']
+    pairs, _ = group_pairs(rows)
+    subset, _ = retained_pair_subset(pairs, kept)
+    assert len(subset) == 1
+    assert subset[0]['sources'] == ['computed-paper']
+    assert subset[0]['source_types'] == ['Computed']
+    assert subset[0]['record_ids'] == ['qm']
+    assert 'source_category' not in rows[0]
+
+
+def test_publication_filter_counts_pairs_after_exclusive_earliest_attribution():
+    rows = [{**record(str(i), sources='early\nlater\narchive'),
+             'catalyst_only_eligibility': 'include_data'} for i in range(21)]
+    rows += [{**record(f'small-{i}', sources='small\nlater'),
+              'catalyst_only_eligibility': 'include_data'} for i in range(20)]
+    # Repeated calculations of one pair must not raise the small paper above 20.
+    rows.append({**rows[-1], 'record_id': 'repeat'})
+    pairs = [{'pair_id': row['record_id'], 'record_ids': [row['record_id']]} for row in rows[:-1]]
+    pairs[-1]['record_ids'].append('repeat')
+    bibliography = [{'identifier': key, 'title': key, 'year': year, 'kind': 'publication'}
+                    for key, year in [('early', 2000), ('small', 2001), ('later', 2002)]]
+    kept, decisions, assignments = publication_scope(rows, pairs, bibliography,
+        {'minimum_pairs': 21, 'publication_dates': {}})
+    assert len(kept) == 21
+    assert all(row['sources'] == 'early\narchive' for row in kept)
+    assert {row['identifier']: row['attributed_pairs'] for row in decisions} == {
+        'early': 21, 'small': 20, 'later': 0}
+    assert all(row['primary_publication'] != 'later' for row in assignments)
+    assert rows[0]['sources'] == 'early\nlater\narchive'
+
+
+def test_shared_same_year_records_require_unambiguous_dates():
+    rows = [{**record('shared', sources='a\nz'), 'catalyst_only_eligibility': 'include_data'}]
+    pairs = [{'pair_id': 'pair', 'record_ids': ['shared']}]
+    bibliography = [{'identifier': key, 'title': key, 'year': 2022, 'kind': 'publication'} for key in ('a', 'z')]
+    policy: dict = {'minimum_pairs': 1, 'publication_dates': {}}
+    with pytest.raises(ValueError, match='verified publication dates'):
+        publication_scope(rows, pairs, bibliography, policy)
+    policy['publication_dates'] = {'a': {'date': '2022-06-15'}, 'z': {'date': '2022-02-25'}}
+    kept, _, _ = publication_scope(rows, pairs, bibliography, policy)
+    assert kept[0]['sources'] == 'z'
+    policy['publication_dates']['a']['date'] = '2022-02-25'
+    with pytest.raises(ValueError, match='tied'):
+        publication_scope(rows, pairs, bibliography, policy)
 
 
 def test_pair_deduplication_preserves_all_observations_and_overlapping_types():

@@ -1,0 +1,12 @@
+molecular_dir = "reports/da-molecular-space/2026-10-26-zinc-reference-pca-umap"
+output_dir = "reports/da-pair-space/2026-10-26-zinc-reference"
+pair_sample = 50000
+random_seed = 42
+clusters = 40
+cluster_batch_size = 4096
+cluster_n_init = 10
+pca_components = 50
+umap_neighbors = 30
+umap_min_dist = 0.1
+umap_epochs = 500
+workers = 16

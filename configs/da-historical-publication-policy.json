@@ -1,0 +1,14 @@
+{
+  "minimum_pairs": 21,
+  "attribution": "Earliest publication for each shared observation record, before the pair-count filter; no reassignment after exclusion",
+  "publication_dates": {
+    "10.3390/molecules27051546": {
+      "date": "2022-02-25",
+      "source": "https://www.mdpi.com/1420-3049/27/5/1546/pdf?version=1646384183"
+    },
+    "10.1186/s13321-022-00618-3": {
+      "date": "2022-06-15",
+      "source": "https://link.springer.com/article/10.1186/s13321-022-00618-3"
+    }
+  }
+}

@@ -11,6 +11,8 @@ New analysis outputs belong in `reports/<topic>/<report-id>/`, outside source ru
 | `sar/distributions.py` | Descriptive statistics for overall GT, within-group residuals, and group-mean residuals |
 | `sar/distribution_figures.py` | Publication layouts, captions, and provenance for GT distributions |
 | `sampling/replay_sampling_panels.py` | Frozen snapshots and plots for current literature baselines and intelligent sampling |
+| `sampling/profile_comparison.py` | Five-seed comparisons of explicitly supplied historical v1/v2 trajectory profiles |
+| `sampling/intelligent_baseline_figure.py` | Matched log/linear views of frozen baseline and intelligent-profile reports |
 | `sampling/language_comparison.py` | Completion observer and paired budget comparisons for English and historical Chinese sampling policies |
 | `sampling/threshold_cost.py` | Cost to first reach specified GT MAE, paired comparisons, and threshold coverage |
 | `sampling/publication_curves.py` | Three-space sampling curves, empirical full-pool error references, and threshold costs from verified snapshots |
@@ -23,6 +25,29 @@ New analysis outputs belong in `reports/<topic>/<report-id>/`, outside source ru
 Use the specific analysis modules below; no `tools/` forwarding entry points are maintained. `tricycle-sampling` owns structural features, validation feedback, cost metrics, and runtime summaries for online exploration. `tricycle-reaction-db` owns database substrate identity adaptation.
 
 ## Usage
+
+For the historical profile comparison, supply the verified trajectory JSON with
+`v1_deck/<seed>`, `v1_current/<seed>`, and `v2_current/<seed>` entries for seeds
+zero through four. The renderer checks the supported complete-pool profile
+shape; it does not select a model, rerun inference, or imply that the older model
+binding is a controlled ablation. Its endpoint description is computed from the
+input curves. The baseline overlay additionally checks evaluation-space identity
+and source hashes from its input reports.
+
+```bash
+uv run --project analysis --locked python -m analysis.sampling.profile_comparison \
+  --input /path/to/verified-trajectories.json --out-dir /path/to/new-profile-figures
+uv run --project analysis --locked python -m analysis.sampling.intelligent_baseline_figure \
+  --baseline-report /path/to/baseline-report --trajectory-report /path/to/profile-report \
+  --intelligent-version v1 --out-dir /path/to/new-comparison-figures
+```
+
+Both preserve latest-affordable-checkpoint aggregation and export source-bound
+curve data and figures into fresh directories. They are offline historical
+renderers; new intelligent exploration uses the separately configured v3 protocol.
+For stock-space projections, class atlases, marginal distributions, and workflow
+reports, see the [literature analysis guide](literature/README.md). Report text
+must derive counts and outcomes from its bound evidence, not earlier run results.
 
 To render a consistent report figure set from a combined published result package:
 

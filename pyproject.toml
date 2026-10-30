@@ -114,5 +114,8 @@ module = [
     "transformers", "transformers.*",
     "sklearn", "sklearn.*",
     "joblib", "joblib.*",
+    "scipy", "scipy.*",
+    "umap", "umap.*",
+    "pymupdf", "pymupdf.*",
 ]
 ignore_missing_imports = true

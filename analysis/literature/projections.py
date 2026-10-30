@@ -359,8 +359,10 @@ def render(output: Path, *, figure_dir: Path | None = None, pairs_override: Path
     both = experimental & computed
     counts = {'Computed': int(computed.sum()), 'Experimental': int(experimental.sum())}
     overlap_count = int(both.sum())
-    overlap_note = f'{overlap_count:,} pairs have both sources (two-color points); source counts overlap.'
-    groups = ['Computed', 'Experimental']
+    groups = [group for group in ('Computed', 'Experimental') if counts[group]]
+    computed_only = groups == ['Computed']
+    overlap_note = (f'{overlap_count:,} pairs have both sources (two-color points); source counts overlap.'
+                    if overlap_count else '')
     styles = {'font.family': 'sans-serif', 'font.sans-serif': ['Arial', 'Helvetica', 'DejaVu Sans'],
               'font.size': 9, 'axes.titlesize': 11, 'axes.labelsize': 9,
               'axes.spines.top': False, 'axes.spines.right': False,
@@ -393,11 +395,12 @@ def render(output: Path, *, figure_dir: Path | None = None, pairs_override: Path
         for letter, ax, method in zip('abc', axes, coordinates, strict=True):
             panel(ax, method)
             ax.text(-0.10, 1.13, letter, transform=ax.transAxes, fontweight='bold', fontsize=12)
-        fig.suptitle(f'Literature DA substrate pairs | ECFP6 | n = {len(pairs):,}', y=0.97, fontsize=13)
+        title_scope = 'Computational literature' if computed_only else 'Literature'
+        fig.suptitle(f'{title_scope} DA substrate pairs | ECFP6 | n = {len(pairs):,}', y=0.97, fontsize=13)
         fig.legend(handles=handles, loc='lower center', bbox_to_anchor=(0.5, 0.085),
                    ncol=min(3, len(groups)), frameon=False, fontsize=9, columnspacing=1.6)
         fig.text(0.5, 0.025,
-                 'Each point is one ordered ene/diene pair. ' + scope_note + '\n' + overlap_note,
+                 'Each point is one ordered ene/diene pair. ' + scope_note + ('\n' + overlap_note if overlap_note else ''),
                  ha='center', fontsize=8, color='#555555')
         for extension in ['png', 'svg', 'pdf']:
             fig.savefig(figure_dir / f'ecfp6-projections.{extension}', dpi=300, facecolor='white')
@@ -409,7 +412,7 @@ def render(output: Path, *, figure_dir: Path | None = None, pairs_override: Path
             fig.suptitle(f'ECFP6 substrate-pair space | n = {len(pairs):,}', y=0.96, fontsize=12)
             fig.legend(handles=handles, loc='lower center', bbox_to_anchor=(0.5, 0.025),
                        ncol=2, frameon=False, fontsize=8)
-            fig.text(0.5, 0.11, overlap_note, ha='center', fontsize=7.5, color='#555555')
+            fig.text(0.5, 0.11, overlap_note or scope_note, ha='center', fontsize=7.5, color='#555555')
             for extension in ['png', 'svg', 'pdf']:
                 fig.savefig(figure_dir / f'{method.lower().replace("-", "")}.{extension}', dpi=300, facecolor='white')
             plt.close(fig)
@@ -427,13 +430,16 @@ def render(output: Path, *, figure_dir: Path | None = None, pairs_override: Path
                'has_experimental_source', 'has_computational_source', 'observation_count',
                'pca_1', 'pca_2', 'tsne_1', 'tsne_2', 'umap_1', 'umap_2', 'sources',
                'record_ids', 'evidence_statuses', 'verification_statuses', 'inventory_source_type'])
+    color_caption = ('Blue indicates computational source pairs. ' if computed_only else
+                     'Orange indicates experimental sources and blue indicates computational sources. ')
+    if overlap_count:
+        color_caption += (f'{overlap_count:,} pairs have both source types and use half-blue, half-orange markers. '
+                          'Legend counts are nonexclusive source memberships. ')
     caption = (
         f'ECFP6 projections of {len(pairs):,} distinct ordered ene/diene pairs from '
-        f'{stats["eligible_observation_rows"]:,} source observations. Orange indicates experimental '
-        'sources and blue indicates computational sources. '
-        f'{overlap_count:,} pairs have both source types and use half-blue, half-orange markers. '
-        'Legend counts are nonexclusive source memberships; color does not indicate mechanism verification. '
-        f'{scope_note} Negative experimental tests are retained when eligible. '
+        f'{stats["eligible_observation_rows"]:,} source observations. {color_caption}'
+        'Color does not indicate mechanism verification. '
+        f'{scope_note} '
         'The two radius-three, 2048-bit Morgan fingerprints are concatenated by role, with chirality enabled. '
         'Atom-map numbers are removed, while source stereo, charge and fragments are retained. '
         'Repeats across products, methods and conditions are collapsed at the canonical ordered reactant-pair level. '
@@ -450,6 +456,8 @@ def render(output: Path, *, figure_dir: Path | None = None, pairs_override: Path
         'descriptor-identical pairs retain their separate chemical identities.\n'
     )
     if filtered:
+        if computed_only:
+            caption += 'The displayed historical reference contains computational observations only.\n'
         caption += ('Catalyst-unconfirmed observations and reconstructed input-only candidates are excluded. '
                     'All coordinates, PCA variance labels and nonlinear preprocessing parameters come from '
                     'the original full-inventory fit; these plots display only retained pairs. They are not '
@@ -461,7 +469,8 @@ def render(output: Path, *, figure_dir: Path | None = None, pairs_override: Path
         'same_ordered_pairs_all_panels': True, 'finite_coordinates': all(np.isfinite(x).all().item() for x in coordinates.values()),
         'source_type_counts': dict(counts), 'no_source_labels_parsed_as_smiles': True,
         'source_type_counts_are_nonexclusive': True, 'pairs_with_both_source_types': overlap_count,
-        'display_source_colors': COLORS, 'enumerated_inputs_displayed_as': None if filtered else 'Computed',
+        'display_source_colors': {group: COLORS[group] for group in groups},
+        'enumerated_inputs_displayed_as': None if filtered else 'Computed',
         'renderer_code_sha256': sha256(Path(__file__)),
         'embedding_directory': str(output.resolve()),
         'source_category_override': str(pairs_override.resolve()) if pairs_override is not None else None,
