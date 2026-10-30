@@ -17,6 +17,8 @@ from tricycle_core import record_io as rio
 from tricycle_core.record_io import file_sha256 as _sha256_file
 from tricycle_core.record_io import write_json as _write_json
 
+from tricycle_sampling.replay.core_hours import V3_NAME
+
 PHASES = {
     "prepare": "Prepare training inputs",
     "submit": "Submit training",
@@ -77,6 +79,7 @@ def decision_summary(directory: Path) -> dict[str, Any]:
             )
             model += f" / {effort}" if effort else ""
     metrics = task["context"]["model_metrics"]
+    single_model = task.get("decision_protocol", {}).get("name") == V3_NAME
     status = "Deterministic selection complete" if selection else "Formula generated; validation and selection pending"
     summary = {
         "seed": task["seed"],
@@ -89,7 +92,7 @@ def decision_summary(directory: Path) -> dict[str, Any]:
         "expression": response["expression"],
         "cost_expression": response["cost_expression"],
         "model": model,
-        "validation_metrics": metrics,
+        ("pre_update_metrics" if single_model else "validation_metrics"): metrics,
         "response_sha256": response_hash,
         "function_hash": selection.get("acquisition_function_hash", ""),
     }
@@ -121,11 +124,15 @@ def decision_summary(directory: Path) -> dict[str, Any]:
         "## Round results",
         "",
         f"- Previously sampled: {task['sampled_count']} pairs; candidates: {task['candidate_count']} pairs; selected this round: {summary['selected_count']} pairs.",
+        ((f"- Main-model pre-update MAE: {float(metrics['pre_update_mae']):.4f} kcal/mol; "
+          f"RMSE: {float(metrics['pre_update_rmse']):.4f} kcal/mol.")
+         if 'pre_update_mae' in metrics else "- Pre-update errors unavailable: initial round or no new valid labels.") if single_model else
         f"- Auxiliary-model holdout MAE: {float(metrics['validation_mae']):.4f} kcal/mol; RMSE: {float(metrics['validation_rmse']):.4f} kcal/mol.",
+        "- Errors describe selected-batch difficulty before learning; they do not estimate population MAE or comparable cross-round progress." if single_model else
         "- These errors come from an auxiliary validation model using revealed labels; ground truth does not enter acquisition decisions.",
         "",
         "[Full analysis and original response](response.json) · [Candidate table](pair-candidates.json) · "
-        "[Validation errors by group](validation-groups.json)",
+        + ("[Pre-update feedback](feedback.json)" if single_model else "[Validation errors by group](validation-groups.json)"),
         "",
     ]
     if selection:
@@ -142,7 +149,8 @@ def decision_summary(directory: Path) -> dict[str, Any]:
                       f"- Objective: reduce generalization MAE; action: {response['decision_action']}.",
                       f"- Hypothesis: {response['hypothesis']}",
                       f"- Expected effect: {response['expected_effect']}",
-                      '- The fixed auxiliary panel contains eight initial substrate pairs with limited support; it does not measure main-model generalization error.', '',
+                      ('- V3 trains one main model on all revealed labels; no auxiliary validation subset.' if single_model else
+                       '- The fixed auxiliary panel contains eight initial substrate pairs with limited support; it does not measure main-model generalization error.'), '',
                       '[Feedback evidence](feedback.json)' if rio.exists(directory / 'feedback.json') else '',
                       '[Batch review](proposal-review.json)' if rio.exists(directory / 'proposal-review.json') else '', ''])
     write_text(directory / "ACQUISITION.md", "\n".join(lines))

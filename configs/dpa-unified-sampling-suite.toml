@@ -10,7 +10,7 @@ max_decision_attempts = 3
 agent_command = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check"]
 
 [decision_protocol]
-name = "autonomous-core-hours-mae-v1"
+name = "autonomous-core-hours-mae-v3"
 # Frozen evaluation milestones, not a hard submission spending limit.
 evaluation_budgets_core_hours = [50000, 75000, 100000, 150000, 200000, 250000, 300000]
 

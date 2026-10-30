@@ -126,7 +126,7 @@ def validate(directory: Path, response: dict[str, Any]) -> None:
         'status': 'preflight-only; final selection is recorded by exploration.round',
     }
     from tricycle_sampling.replay import core_hours as replay_core_hours
-    if task.get('decision_protocol', {}).get('name') == replay_core_hours.NAME:
+    if task.get('decision_protocol', {}).get('name') in replay_core_hours.NAMES:
         assessment['resource_diagnostics'] = replay_core_hours.ranking_diagnostics(
             ranked, task['budget'], read(directory / 'pair-candidates.json')['candidates'])
         assessment['resource_diagnostics']['cost_unit'] = 'core_hours'

@@ -379,7 +379,7 @@ class MaeWorkerTests(unittest.TestCase):
                                             'review': getattr(self, 'protocol_review', False),
                                             **({'guidance': self.protocol_guidance} if hasattr(self, 'protocol_guidance') else {}),
                                             **({'evaluation_budgets_core_hours': [40, 80, 120]}
-                                               if getattr(self, 'protocol_name', replay_mae.NAME) == replay_core_hours.NAME else {})},
+                                               if getattr(self, 'protocol_name', replay_mae.NAME) in replay_core_hours.NAMES else {})},
                       'validation_panels': {'0': initial[:8]}, 'source_revision': sar_backend['source_revision'],
                       'sar_backend': sar_backend,
                       'training': {'epochs': 300, 'batch_size_paths': 512, 'device': 'cpu'},
@@ -387,6 +387,10 @@ class MaeWorkerTests(unittest.TestCase):
                       **({'evaluation_sha256': digest(private / 'evaluation.csv')} if self.evaluate_gt else {}),
                       'assets_hashes': replay_campaign.hashes(assets), 'private_hashes': replay_campaign.hashes(private),
                       'bohr': {'project_id': 'test', 'image': 'test', 'machine_type': 'test'}}
+            single_model = config['decision_protocol']['name'] == replay_core_hours.V3_NAME
+            if single_model:
+                config.pop('validation_panels')
+            fit_inputs = []
             from tricycle_core.asset_store import externalize_tree
             config['asset_store'] = str(root / 'shared-assets')
             config['asset_references'] = {
@@ -399,6 +403,7 @@ class MaeWorkerTests(unittest.TestCase):
 
             def fake_fit(data: Path, out: Path, recipe: dict[str, Any], previous: Path | None) -> Path:
                 out.mkdir(parents=True)
+                fit_inputs.append((data.name, len(replay_campaign.table(data))))
                 checkpoint = out / 'checkpoint.pt'
                 checkpoint.write_bytes(b'checkpoint')
                 save(out / 'training_summary.json', {'epochs_completed': recipe['epochs']})
@@ -453,7 +458,7 @@ class MaeWorkerTests(unittest.TestCase):
                 self.assertNotIn('"target"', json.dumps(brief))
                 self.assertNotIn('"99999"', json.dumps(brief))
                 self.assertNotIn(': 99999', json.dumps(brief))
-                core_hours = config['decision_protocol']['name'] == replay_core_hours.NAME
+                core_hours = config['decision_protocol']['name'] in replay_core_hours.NAMES
                 if core_hours:
                     self.assertEqual(brief['objective'], replay_core_hours.OBJECTIVE)
                     self.assertEqual(brief['core_hour_budget']['unit'], 'core_hours')
@@ -491,7 +496,28 @@ class MaeWorkerTests(unittest.TestCase):
                 self.assertFalse(list(root.rglob('evaluation.csv')))
                 self.assertFalse(list(seed.rglob('evaluation.json')))
             feedback = replay_campaign.read(seed / 'round-0001/decision/feedback.json')
-            self.assertTrue(feedback['fixed_panel_comparison']['comparable'])
+            if single_model:
+                self.assertNotIn('fixed_panel_comparison', feedback)
+                self.assertEqual(fit_inputs, [('training.csv', 40), ('training.csv', 80), ('training.csv', 120)])
+                first = replay_campaign.read(seed / 'round-0000/decision/decision-brief.json')
+                self.assertEqual(first['model']['status'], 'initial-round')
+                self.assertNotIn('mae', first['model'])
+                self.assertFalse(any(k.startswith('validation') for k in first))
+                self.assertNotIn('validation', json.dumps(replay_campaign.read(seed / 'round-0001/decision/pair-candidates.json')))
+                second = replay_campaign.read(seed / 'round-0001/decision/task.json')
+                self.assertEqual(second['context']['model_metrics']['pre_update_mae'], 1.0)
+                from tricycle_sampling.replay.report import decision_summary
+                decision_summary(seed / 'round-0000/decision')
+                self.assertIn('errors unavailable', (seed / 'round-0000/decision/ACQUISITION.md').read_text())
+                replay_mae_audit.audit_pre_update(seed / 'round-0001')
+                metrics_path = seed / 'round-0001/result/pre-update-metrics.json'
+                original = replay_campaign.read(metrics_path)
+                save(metrics_path, {**original, 'checkpoint_sha256': 'wrong-checkpoint'})
+                with self.assertRaisesRegex(ValueError, 'previous checkpoint binding'):
+                    replay_mae_audit.audit_pre_update(seed / 'round-0001')
+                save(metrics_path, original)
+            else:
+                self.assertTrue(feedback['fixed_panel_comparison']['comparable'])
             self.assertEqual(feedback['previous_batch_outcome']['new_valid_label_pairs'], 40)
             self.assertEqual(replay_campaign.read(seed / 'round-0001/decision/response.json')['decision_source'], 'controller-all-remaining')
             lifecycle = replay_mae_audit.audit_lifecycle({'experiments': [{'root': str(root), 'initial_pair_ids': [initial]}],

@@ -5,6 +5,11 @@ description: "Select the next batch of reaction candidates with a registered, au
 
 # Sampling Strategies and Protocols
 
+For new intelligent sampling campaigns, v3 is the adopted default; use
+[agent-authored-acquisition](../agent-authored-acquisition/SKILL.md) and
+[the v3 guide](../../../docs/intelligent-sampling-v3.md). Select v2 only when
+explicitly requested, and preserve protocols in existing run records.
+
 For the independent, stateful `intelligent-v2` protocol, use
 [intelligent-sampling-v2](../intelligent-sampling-v2/SKILL.md). Its dedicated local
 CLI supports variable batch sizes, full action costs and explicit stop/pause

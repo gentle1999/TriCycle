@@ -42,7 +42,7 @@ VARIANTS = {
 }
 AGENT_VARIANTS = {
     **VARIANTS,
-    'intelligent': {'name': replay_core_hours.NAME, 'feedback': True, 'review': True,
+    'intelligent': {'name': replay_core_hours.V3_NAME, 'feedback': True, 'review': True,
                    'guidance': replay_cost_guidance.NAME},
 }
 
@@ -77,7 +77,7 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
         'evaluation_role': 'evaluation-only; never supplied to agents', 'experiments': [],
         'evaluate_gt': config.get('evaluate_gt', True),
     }
-    if template and template['name'] == replay_core_hours.NAME:
+    if template and template['name'] in replay_core_hours.NAMES:
         plan['budget_axis'] = 'core_hours'
         plan['evaluation_budgets_core_hours'] = template['evaluation_budgets_core_hours']
     config['training'] = training
@@ -110,7 +110,8 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
             **({'project': frozen['project']} if 'project' in frozen else {}),
             'config_sha256': digest(experiment / 'experiment.json'),
             'initial_pair_ids': [read(s / 'state.json')['selected_ids'] for s in seeds],
-            'validation_panels': frozen['validation_panels'],
+            **({'validation_panels': frozen['validation_panels']} if 'validation_panels' in frozen else {}),
+            'decision_protocol': frozen['decision_protocol'],
             'evaluate_gt': frozen.get('evaluate_gt', True),
             **({'evaluation_sha256': frozen['evaluation_sha256']}
                if frozen.get('evaluate_gt', True) else {}),
@@ -138,7 +139,8 @@ def prepare_suite(config_path: Path, directory: Path | None = None) -> Path:
     save(root / 'preflight.json', {
         'status': 'prepared-not-submitted', 'strategy_count': len(variants), 'trajectory_count': len(variants) * 5,
         'first_round_bundles': len(variants) * 5, 'maximum_sar_jobs': len(variants) * 200,
-        'matched_initial_sets': True, 'matched_fixed_auxiliary_panels': True,
+        'matched_initial_sets': True,
+        'auxiliary_validation': not (template and template['name'] == replay_core_hours.V3_NAME),
         'matched_training_and_evaluation': True,
     })
     status(root)

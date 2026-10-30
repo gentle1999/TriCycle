@@ -7,6 +7,10 @@ description: "Analyze reaction structures with RDKit, exploration history, estim
 
 Use English for analysis, decisions, formulas' explanations, delegated tasks, and new narrative records even when the user writes in Chinese, unless the user explicitly requests another language. Pass that language choice to every delegated agent. Existing evidence remains unchanged.
 
+V3 is the adopted default for new intelligent sampling tasks. Use
+`configs/intelligent-sampling-v3.toml` and the shared replay lifecycle. Explicit
+protocols in existing runs remain binding; do not migrate historical trajectories.
+
 ## Select the round protocol first
 
 Read `metadata.agent_acquisition.schema`, or replay `task.json`, `response-schema.json`, and experiment configuration. A particular experiment recipe is not a global skill default.
@@ -17,9 +21,23 @@ Replay `decision_protocol` rejects unknown fields. `feedback` and `review` are b
 | --- | --- |
 | Generic `exploration.round`, `tricycle.agent-acquisition/v1` | Expression must reference novelty, sampled distribution, model metrics, and cost; cost must use product count and mean product atom count |
 | `autonomous-mae-v1` / `autonomous-core-hours-mae-v1`, acquisition schema v2 | May retain/adjust/replace; return seven scientific fields under the task schema. Core-hour mode uses calibrated core-hour costs, without v1 mandatory feature references |
+| `autonomous-core-hours-mae-v3`, acquisition schema v2 | Same seven-field response, full-pool ranking and one review; only main-model pre-update errors, no auxiliary model or validation panel |
 | Compact replay without those autonomous protocols | Return formula, cost, rationale, and analysis under the generated response schema. Input-brief format version is not acquisition-protocol version |
 
 Generic QM rounds are recorded by `exploration.round`; historical-label replay uses package `tricycle_sampling.replay.selection.select_round`. Both share sampling/evidence validation without depending on one another's controllers. When replay has already generated and verified structural evidence, review the supplied materials without rerunning structure tools.
+
+## Single-model v3 replay
+
+For v3, read [the protocol guide](../../../docs/intelligent-sampling-v3.md).
+Use the existing campaign/suite lifecycle and preserve the selected v1 reference
+training, data, cost, model and execution bindings. Prepare a new run; never relabel
+old trajectories. No initial validation subset or auxiliary training is allowed.
+Initial/no-new-label feedback is unavailable, not zero; subsequent errors come
+from the previous main checkpoint before learning the new labels. Decision
+materials omit auxiliary validation trends and regional validation features.
+Group pre-update errors by selected-batch structure with support counts, without
+calling them population accuracy, comparable cross-round trends or causal gains.
+Keep full-pool coverage/cost guidance, bounded review, and GT isolation.
 
 ## Scope and execution boundary
 

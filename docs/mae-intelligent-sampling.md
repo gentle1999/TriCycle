@@ -1,5 +1,9 @@
 # Unified sampling experiments: baselines, intelligent sampling, and execution
 
+The adopted default for new intelligent sampling tasks is the
+[v3 protocol](intelligent-sampling-v3.md). It uses one main model and pre-update
+feedback without an auxiliary validation subset. Existing runs are not migrated.
+
 New experiments share candidate pools, matched initial sets, the main RxnResid model, training and checkpoint updates, evaluation, and budget accounting. Only the selection strategy varies. The main configuration, [dpa-unified-sampling-suite.toml](../configs/dpa-unified-sampling-suite.toml), includes five literature baselines and intelligent sampling (`intelligent`). Read the suite identifier from configuration. This guide maintains protocols and procedures; each run records its actual counts, status, and recovery evidence.
 
 See [baseline references](sampling-baselines.md) for sources and the [sampling package](../packages/tricycle-sampling/README.md) for requests, variance formulas, and adapters.
@@ -19,7 +23,7 @@ The intelligent strategy's reference, feedback, and review are part of one strat
 
 The round-based `replay.suite` interface requires five matched initial sets, 40 evaluation rounds per trajectory, batches of 40 pairs, and one shared training recipe. New preparations resolve the [SAR sampling profile](../packages/tricycle-sar/src/tricycle_sar/assets/rxnresid-sampling-training.toml), apply explicit training overrides, and freeze the full recipe for every strategy. Epochs are configurable, not hard-coded by the suite. Each seed has identical initial IDs across methods; acquisition seeds come from configuration. New trajectories train from their initial labels, then continue only their own checkpoints without borrowing another strategy's model.
 
-Preparation checks equality of `initial_pair_ids`, `validation_panels`, `evaluation_sha256`, `training`, `source_revision`, `sar_backend`, and `shared_protocol`. The last binds the matched-sampling schema, fixed seeds, rounds, batch size, private data, and asset hashes. Selected history, training sets, and predictions naturally diverge after methods choose different candidates. Fairness requires consistent input definitions and update rules, not identical predictions in every round.
+Preparation checks equality of `initial_pair_ids`, `evaluation_sha256`, `training`, `source_revision`, `sar_backend`, and `shared_protocol`. Explicit v1 runs additionally match `validation_panels`; v3 has none. The last binds the matched-sampling schema, fixed seeds, rounds, batch size, private data, and asset hashes. Selected history, training sets, and predictions naturally diverge after methods choose different candidates. Fairness requires consistent input definitions and update rules, not identical predictions in every round.
 
 Input bindings define data sources and initial sets. The controller's fixed training/trajectory constraints are stated above; changing TOML alone does not establish another supported protocol. SAR five-fold benchmarks combine shared environment setup and training/inference entry points through [backends/catalog.json](../packages/tricycle-sar/src/tricycle_sar/backends/catalog.json). Sampling reuses the same backend. Reruns use the current backend and record actual method bindings.
 
@@ -29,7 +33,7 @@ New tasks use the [SAR sampling runtime](../packages/tricycle-sar/src/tricycle_s
 
 ## Intelligent sampling
 
-Intelligent sampling combines structural coverage, estimated cost, label feedback, and proposal review into one decision process, aiming to outperform all five static baselines at equal core-hour budgets. The main protocol remains `autonomous-core-hours-mae-v1`, with `guidance="coverage-cost-guided-v1"` and feedback/review enabled. Guidance protocol version 1.0.0 is defined in [cost_guidance.py](../packages/tricycle-sampling/src/tricycle_sampling/replay/cost_guidance.py). It adds no main model and does not change shared training/evaluation.
+Intelligent sampling combines structural coverage, estimated cost, label feedback, and proposal review into one decision process, aiming to outperform all five static baselines at equal core-hour budgets. The default protocol is `autonomous-core-hours-mae-v3`, with `guidance="coverage-cost-guided-v1"` and feedback/review enabled. Guidance protocol version 1.0.0 is defined in [cost_guidance.py](../packages/tricycle-sampling/src/tricycle_sampling/replay/cost_guidance.py). It adds no main model and does not change shared training/evaluation.
 
 Each round recomputes novelty relative to sampled structures, local density, and structural workload across the full unselected pool, producing an initial intelligent proposal:
 
@@ -42,7 +46,7 @@ cost_expression = estimated_core_hours
 
 The median is calculated over the full pool and recorded as `context.coverage_cost.cost_proxy_median`; estimated core-hours are calibrated from revealed durations. The first acquisition decision should favor this reference formula, with concrete adjustments supported by current evidence. Its action is `replace`; later actions may be `retain`, `adjust`, or `replace`. The agent may change coverage weights or cost sensitivity, or add regional error/uncertainty terms with support counts, explaining tradeoffs when departing from the reference. The reference guides decisions and comparisons; the controller neither overwrites agent rankings nor mandates fixed weights.
 
-Feedback comes from fixed auxiliary panels, the previous hypothesis, residuals for newly revealed labels before updating, and regional support counts. After executing the proposal across the full pool, compare its batch against the reference for novelty, sparsity, estimated core-hours, ties, substrate coverage, and selection overlap. At most one scientific review follows. Increased cost or reduced coverage needs an expected-benefit explanation. Do not revert to maximum uncertainty merely because variance fields exist, or change rules merely to produce a new formula. If the previous formula becomes constant on the shrinking pool, record only an ID-tiebroken counterfactual diagnostic; this must not block a valid new proposal.
+V3 feedback comes from the previous hypothesis, main-model residuals for newly revealed labels before updating, and selected-batch regional support counts. Initial/no-new-label errors are unavailable rather than zero; no fixed auxiliary panel is used. After executing the proposal across the full pool, compare its batch against the reference for novelty, sparsity, estimated core-hours, ties, substrate coverage, and selection overlap. At most one scientific review follows. Increased cost or reduced coverage needs an expected-benefit explanation. Do not revert to maximum uncertainty merely because variance fields exist, or change rules merely to produce a new formula. If the previous formula becomes constant on the shrinking pool, record only an ID-tiebroken counterfactual diagnostic; this must not block a valid new proposal.
 
 `acquisition-guidance.json` stores the version, default formula, current input hashes, complete reference ranking, reference IDs, and diagnostics, with a summary in the decision materials. `formula-assessment.json` and `proposal-review.json` preserve proposal/reference differences. Expression auditing independently recomputes the reference. No MAE benefit is known for an unexecuted batch; batch diagnostics are not causal evidence.
 
@@ -58,13 +62,15 @@ Bayes-UCB therefore consumes RxnResid epistemic variance directly without anothe
 
 LHS fixes its total design size after the initial batch, seed, and bounds. Each round's offset equals the number of consumed design points; do not reset bounds using the remaining pool. Discrete mapping and batch prefixes do not guarantee strict stratification. Missing shared predictions require stopping to complete inputs, not silently switching to random.
 
-## Labels, evaluation, and auxiliary feedback
+## Labels, evaluation, and pre-update feedback
 
 Training reveals proxy labels only for selected substrate pairs. Failures and missing valid labels are recorded only after selection. Structures and prior routes may be provided in advance. Unselected historical energies, outcomes, and actual durations remain private to replay; GT labels and performance remain on the evaluation side.
 
 The current protocol evaluates the main model on the same fixed candidate space, so an increasing share of evaluation substrate pairs has entered training as sampling progresses. Proxy and GT energies may have different sources; structural overlap alone is not GT-label leakage. The primary metric is overall MAE on the fixed candidate space, not directly generalization error on entirely new substrates. Each run should separately report data rows, label coverage, and structural overlap from its frozen data.
 
-Each seed chooses an eight-pair auxiliary panel from initially valid labeled pairs by fixed hash. Methods sharing a seed use the same panel. Auxiliary models retrain from scratch each round with the panel excluded. Main models still use all revealed labels and the common continuation rule. Eight pairs provide small-scale proxy feedback, not full-pool accuracy estimates or a main-model GT holdout test.
+V3 trains the main model on all revealed valid labels with the common continuation rule and does not reserve a validation panel or fit an auxiliary model. The initial round has no error feedback. Later feedback describes the selected batch before learning it, not population error or comparable cross-round accuracy trends.
+
+For explicitly selected v1 protocols only, each seed chooses an eight-pair auxiliary panel from initially valid labeled pairs by fixed hash. Methods sharing a seed use the same panel. Auxiliary models retrain from scratch each round with the panel excluded. Main models still use all revealed labels and the common continuation rule. Eight pairs provide small-scale proxy feedback, not full-pool accuracy estimates or a main-model GT holdout test.
 
 Residuals for newly revealed labels use the previous checkpoint's predictions before this round's training. They describe selected-sample difficulty, not generalization gains or causal effects. Without valid new labels, record missing residuals or reuse checkpoints under the shared rule; do not fabricate residuals. Evaluation metrics do not trigger stopping, elimination, or strategy switching.
 
@@ -118,7 +124,7 @@ authorized merely by updating these details.
 
 ### Budget evaluation
 
-New configurations use `decision_protocol.name="autonomous-core-hours-mae-v1"`, targeting GT MAE at a given cumulative proxy-computation cost. Evaluation nodes come from `decision_protocol.evaluation_budgets_core_hours`; they are not one universal allowance across spaces and do not guarantee that a batch with unknown actual duration stays within budget.
+New configurations use `decision_protocol.name="autonomous-core-hours-mae-v3"`, targeting GT MAE at a given cumulative proxy-computation cost. Evaluation nodes come from `decision_protocol.evaluation_budgets_core_hours`; they are not one universal allowance across spaces and do not guarantee that a batch with unknown actual duration stays within budget.
 
 At each core-hour node, use the latest completed checkpoint within budget for each seed. Do not choose historical best MAE, use over-budget points, or extrapolate past actual coverage. Paired differences require the same seed and core-hour budget. Primary comparisons require common seed coverage. Monitoring plots may show incomplete trajectories but must identify available seed counts per point; missing values are not zero, and completed-seed means do not represent complete experiments.
 
@@ -145,7 +151,7 @@ uv run --package tricycle-agent python -m tricycle_sampling.replay.suite tick \
 
 Without an explicit directory, runs use local-time `runs/YYYY-MM-DD/HH-MM-SS.ffffff±ZZZZ/<suite-id>`. `prepare --run-dir` selects a new empty directory. These default commands perform local reads/writes only: no credentials, network access, decision-model calls, or submissions.
 
-Inspect `suite.json`, `suite-hash.json`, `preflight.json`, and each method's `experiment.json`. Verify methods, trajectories, task counts, and concurrency limits against the generated plan. Under the current controller, `M` methods imply `5M` trajectories and at most `200M` round tasks. These are planning limits, not actual submission counts or charges. A task may fit both main and auxiliary models.
+Inspect `suite.json`, `suite-hash.json`, `preflight.json`, and each method's `experiment.json`. Verify methods, trajectories, task counts, and concurrency limits against the generated plan. Under the current controller, `M` methods imply `5M` trajectories and at most `200M` round tasks. These are planning limits, not actual submission counts or charges. V3 tasks fit only the main model; explicit v1 tasks may additionally fit an auxiliary model.
 
 Suite requests must explicitly supply nonempty, unique `sampling_strategies`. Preparation records the matched schema; omitted fields do not imply an experiment set.
 

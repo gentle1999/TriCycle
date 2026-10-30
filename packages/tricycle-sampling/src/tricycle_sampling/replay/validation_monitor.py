@@ -29,6 +29,9 @@ from tricycle_core.record_io import file_sha256 as digest  # noqa: E402
 
 def accepted_round(directory: Path, experiment: dict[str, Any], seed: int) -> dict[str, Any]:
     """Require a completed local evaluation and hash-verified worker metrics."""
+    from tricycle_sampling.replay.core_hours import V3_NAME
+    if experiment.get("decision_protocol", {}).get("name") == V3_NAME:
+        raise ValueError("v3 has no auxiliary validation panel; use campaign reports and pre-update audit")
     summary = read(directory / "evaluation-summary.json")
     report = read(directory / "result/worker-report.json")
     round_index = int(directory.name.removeprefix("round-"))

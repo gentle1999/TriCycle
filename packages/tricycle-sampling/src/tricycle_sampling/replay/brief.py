@@ -12,6 +12,8 @@ from tricycle_core import record_io as rio
 from tricycle_core.record_io import file_sha256 as digest
 from tricycle_core.record_io import write_json as save
 
+from tricycle_sampling.replay import core_hours as replay_core_hours
+
 
 def read(path: Path) -> dict[str, Any]:
     return dict(json.loads(rio.read_text(path)))
@@ -101,19 +103,22 @@ def build(directory: Path) -> dict[str, Any]:
         example["canonical_reaction_smiles"] = rows[0]["canonical_reaction_smiles"]
     metrics = read(directory / "model-metrics.json")
     structure = read(directory / "structure/structure-analysis.json")
-    validation_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
-    with rio.open(directory / "validation-structure/structure-features.csv") as handle:
-        for row in csv.DictReader(handle):
-            validation_rows[f'{row["ene_id"].zfill(12)}+{row["diene_id"].zfill(12)}'].append(row)
-    if set(validation_rows) != set(metrics["by_pair"]):
-        raise ValueError("validation structure and metrics pair coverage mismatch")
-    hardest = []
-    for candidate_id, errors in sorted(metrics["by_pair"].items(), key=lambda item: (-item[1]["mae"], item[0]))[:3]:
-        rows = validation_rows[candidate_id]
-        hardest.append({"candidate_id": candidate_id, "errors": errors,
-                        "canonical_reaction_smiles": rows[0]["canonical_reaction_smiles"],
-                        "mean_features": {k: sum(float(r[k]) for r in rows)/len(rows)
-                                          for k in ("product_ring_count", "sampled_novelty", "pool_local_density")}})
+    single_model = task.get("decision_protocol", {}).get("name") == replay_core_hours.V3_NAME
+    hardest: list[dict[str, Any]] = []
+    if not single_model:
+        validation_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+        with rio.open(directory / "validation-structure/structure-features.csv") as handle:
+            for row in csv.DictReader(handle):
+                validation_rows[f'{row["ene_id"].zfill(12)}+{row["diene_id"].zfill(12)}'].append(row)
+        if set(validation_rows) != set(metrics["by_pair"]):
+            raise ValueError("validation structure and metrics pair coverage mismatch")
+        hardest = []
+        for candidate_id, errors in sorted(metrics["by_pair"].items(), key=lambda item: (-item[1]["mae"], item[0]))[:3]:
+            rows = validation_rows[candidate_id]
+            hardest.append({"candidate_id": candidate_id, "errors": errors,
+                            "canonical_reaction_smiles": rows[0]["canonical_reaction_smiles"],
+                            "mean_features": {k: sum(float(r[k]) for r in rows)/len(rows)
+                                              for k in ("product_ring_count", "sampled_novelty", "pool_local_density")}})
     payloads = [c["payload"] for c in candidates]
     pool_groups = {name: group_summary([p for p in payloads if (p["product_ring_count"] <= 2) == low])
                    for name, low in (("product_rings<=2", True), ("product_rings>2", False))}
@@ -122,7 +127,7 @@ def build(directory: Path) -> dict[str, Any]:
     previous = history["previous_rounds"]
     trend = {"previous_validation_mae": previous[-1]["validation"]["mae"],
              "mae_delta": metrics["mae"]-previous[-1]["validation"]["mae"],
-             "rmse_delta": metrics["rmse"]-previous[-1]["validation"]["rmse"]} if previous else {}
+             "rmse_delta": metrics["rmse"]-previous[-1]["validation"]["rmse"]} if previous and not single_model else {}
     brief = {
         "schema": "tricycle.replay-decision-brief/v2",
         "compiler_sha256": digest(Path(__file__)),
@@ -135,12 +140,12 @@ def build(directory: Path) -> dict[str, Any]:
                       "all_structure_paths_checked": sum(map(len, by_pair.values())),
                       "unique_ids_and_unselected": True, "structure_aggregation_verified": True},
         "feature_distributions": distributions, "representatives": list(examples.values()),
-        "validation_groups": read(directory / "validation-groups.json"),
+        "validation_groups": read(directory / "validation-groups.json") if not single_model else {},
         "model": {k: metrics[k] for k in ("scope", "mae", "rmse", "bias", "n", "unit") if k in metrics},
         "structure_provenance": {k: structure[k] for k in ("tool", "tool_sha256", "rdkit_version", "parameters", "structure_validation") if k in structure},
         "evidence_hashes": source_hashes,
         "history": [{"round": h["round"], "validation_mae": h["validation"]["mae"],
-                     "validation_rmse": h["validation"]["rmse"]} for h in history["previous_rounds"]],
+                     "validation_rmse": h["validation"]["rmse"]} for h in history["previous_rounds"] if not single_model],
         "recent_functions": [{"round": h["round"], "expression": h["function"]["expression"],
                               "cost_expression": h["function"]["cost_expression"],
                               "rationale": h["function"]["rationale"]} for h in history["previous_rounds"][-3:]],
@@ -148,20 +153,31 @@ def build(directory: Path) -> dict[str, Any]:
                    "Linear cost proxy is product_count * mean_product_atom_count, not measured runtime.",
                    "Representatives explain distributions; the returned function is applied to ALL remaining candidates."],
     }
+    if single_model:
+        for key in ("validation_hardest_pairs", "validation_trend", "validation_groups", "history"):
+            brief.pop(key)
+        brief["feedback_policy"] = "main-model-pre-update"
+        feedback_keys = ("scope", "role", "feedback_policy", "status", "n_pairs", "n", "mae", "rmse", "bias", "unit")
+        brief["model"] = {k: metrics[k] for k in feedback_keys if k in metrics}
+        brief["limits"][0] = "Previous-main-model errors on selected new labels; no auxiliary validation or population-error estimate."
+        brief["history"] = [{"round": h["round"], "pre_update": {
+            k: h["pre_update"][k] for k in feedback_keys if k in h["pre_update"]
+        }} for h in previous]
     if task.get("acquisition_policy"):
         brief["acquisition_policy"] = task["acquisition_policy"]
         brief["limits"].append("Cross-round auxiliary validation sets change; deltas are descriptive, not a plateau trigger.")
     if task.get('decision_protocol'):
         brief['decision_protocol'] = task['decision_protocol']
         brief['objective'] = task['objective']
-        brief['validation_policy'] = task['validation_policy']
-        brief['limits'].append('Fixed auxiliary panel contains eight initial labeled pairs; regional evidence is small and not main-model validation.')
+        if not single_model:
+            brief['validation_policy'] = task['validation_policy']
+            brief['limits'].append('Fixed auxiliary panel contains eight initial labeled pairs; regional evidence is small and not main-model validation.')
         for item, previous_item in zip(brief['recent_functions'], previous[-3:], strict=True):
             for key in ('decision_action', 'hypothesis', 'expected_effect'):
                 item[key] = previous_item['function'].get(key, '')
         if task['decision_protocol']['feedback']:
             brief['feedback'] = read(directory / 'feedback.json')
-        if task['decision_protocol']['name'] == 'autonomous-core-hours-mae-v1':
+        if task['decision_protocol']['name'] in replay_core_hours.NAMES:
             brief['core_hour_budget'] = task['context']['core_hour_budget']
             previous_diagnostics = []
             for item in previous[-3:]:

@@ -138,12 +138,12 @@ def test_final_suite_has_one_agent_and_keeps_shared_main_inputs(tmp_path: Path) 
         requests.append(request)
         root.mkdir()
         value = {
+            "decision_protocol": request["decision_protocol"],
             "round_count": 40,
             "batch_size": 40,
             "training": {"epochs": 300},
             "source_revision": "fixed",
             "evaluation_sha256": "gt",
-            "validation_panels": {},
             "private_hashes": {"pair-pool.csv": "pool"},
             "assets_hashes": {"worker.py": "worker"},
             "sampling_experiment": "tricycle.matched-sampling/v1",
@@ -180,6 +180,8 @@ def test_final_suite_has_one_agent_and_keeps_shared_main_inputs(tmp_path: Path) 
         )
         == 5
     )
+    assert all(item["decision_protocol"]["name"] == core.V3_NAME for item in requests)
+    assert not json.loads((root / "preflight.json").read_text())["auxiliary_validation"]
     assert requests[-1]["decision_protocol"]["guidance"] == guidance.NAME
     assert (
         requests[-1]["decision_protocol"]["feedback"]

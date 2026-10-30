@@ -1,5 +1,9 @@
 # Sampling replay entry points
 
+New intelligent sampling tasks use the adopted [v3 protocol](intelligent-sampling-v3.md):
+one main model, no auxiliary validation subset, and pre-update feedback from
+newly revealed labels. Existing v1/v2 runs retain their original bindings.
+
 TriCycle builds new active-learning trajectories from historical calculation results: select substrate pairs, reveal available proxy labels, update that trajectory's RxnResid model, then evaluate against frozen ground truth. Selection sees only prior structures, current predictions, and revealed history. Future labels, calculation outcomes, actual core-hours, and GT metrics remain private to replay and evaluation.
 
 The comparison includes five literature baselines and the `intelligent` strategy. Intelligent sampling combines structural coverage, cost, model feedback, and batch review. All methods share candidate pools, matched initial sets, main-model training, fixed evaluation, and budget definitions. Random selection is used only for shared initialization, not as a new comparison curve.
@@ -32,7 +36,7 @@ Every round follows the shared sequence: reveal labels → train/infer within th
 Round-by-round campaign and suite requests accept `evaluate_gt` (boolean).
 Set `evaluate_gt = false` when no GT data is available: readiness needs no
 `evaluation` table, preparation stages no GT file, and workers skip GT inference.
-Training, fixed revealed-pair auxiliary feedback, acquisition and pair budgets
+Training, protocol-specific revealed-label feedback, acquisition and pair budgets
 are unchanged. Completed rounds use `round-summary.json`; collection writes
 `sampling-rounds.json`. Pilot gates, recovery and lifecycle audits use these
 operational records without requiring or inventing a GT MAE. Suite reports show

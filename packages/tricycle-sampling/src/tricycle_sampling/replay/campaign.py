@@ -283,7 +283,7 @@ def _prepare(config_path: Path, directory: Path | None, input_root: Path) -> Pat
         ids = [row["pair_id"] for row in table(initial_csv)]
         if ids != initial["pair_ids"] or len(ids) != 40 or len(set(ids)) != 40:
             raise ValueError("initial IDs differ from verified baseline set")
-        if mae_protocol is not None:
+        if mae_protocol is not None and mae_protocol["name"] != replay_core_hours.V3_NAME:
             valid = {pair(r) for r in table(private / 'project-labels.csv') if pair(r) in set(ids)}
             if len(valid) < 10:
                 raise ValueError('initial set has too few valid labeled pairs for auxiliary monitoring')
@@ -405,7 +405,8 @@ def _stage_round(root: Path, seed_dir: Path, state: dict[str, Any], config: dict
                          **hashes(bundle)},
     }
     if config.get('decision_protocol'):
-        request['validation_pair_ids'] = config['validation_panels'][str(state['seed'])]
+        if config['decision_protocol']['name'] != replay_core_hours.V3_NAME:
+            request['validation_pair_ids'] = config['validation_panels'][str(state['seed'])]
         request['mae_protocol'] = config['decision_protocol']
     save(bundle / "request.json", request)
     fixed["trees"].append(put_tree(bundle, store))
@@ -539,9 +540,11 @@ def extract_result(current: Path, download_directory: Path | None = None) -> Pat
         required |= {
             "model-metrics.json",
             "candidate-predictions.csv",
-            "validation-predictions.csv",
         }
-    if read(input_file(current, "request.json")).get('mae_protocol'):
+    request = read(input_file(current, 'request.json'))
+    if request['need_decision'] and request.get('mae_protocol', {}).get('name') != replay_core_hours.V3_NAME:
+        required.add('validation-predictions.csv')
+    if request.get('mae_protocol'):
         required.add('pre-update-metrics.json')
     if not required.issubset(report["outputs"]):
         raise ValueError("incomplete worker report")
@@ -689,43 +692,46 @@ def _analyze(current: Path, state: dict[str, Any]) -> Path:
         save(decision / "reference-features.json", references)
     metrics = read(current / "result/model-metrics.json")
     save(decision / "model-metrics.json", metrics)
-    # Descriptors of held-out labels permit validation residual grouping without
-    # consulting final evaluation labels or assigning full-model validation.
-    validation_ids = set(metrics["validation_pairs"])
-    validation = [r for r in labeled if pair(r) in validation_ids]
-    train = [r for r in labeled if pair(r) not in validation_ids]
-    write_table(decision / "validation.csv", validation)
-    write_table(decision / "validation-training.csv", train)
-    structure.analyze(
-        candidates_path=decision / "validation.csv",
-        labeled_path=decision / "validation-training.csv",
-        output_dir=decision / "validation-structure",
-        candidate_id_column="path_id",
-        reaction_smiles_column="rxn_smiles",
-        labeled_id_column="path_id",
-        labeled_reaction_smiles_column="rxn_smiles",
-        fingerprint_radius=2,
-        fingerprint_bits=2048,
-        density_neighbors=10,
-    )
-    validation_features: dict[str, list[dict[str, str]]] = defaultdict(list)
-    for row in table(decision / "validation-structure/structure-features.csv"):
-        validation_features[pair(row)].append(row)
-    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for p, rows in validation_features.items():
-        ring = sum(float(r["product_ring_count"]) for r in rows) / len(rows)
-        groups["product_rings<=2" if ring <= 2 else "product_rings>2"].append(metrics["by_pair"][p])
-    group_metrics = {}
-    for name, entries in groups.items():
-        n = sum(int(m["n"]) for m in entries)
-        group_metrics[name] = {
-            "n_paths": n,
-            "n_pairs": len(entries),
-            "mae": sum(float(m["mae"]) * int(m["n"]) for m in entries) / n,
-            "rmse": math.sqrt(sum(float(m["rmse"]) ** 2 * int(m["n"]) for m in entries) / n),
-            "bias": sum(float(m["bias"]) * int(m["n"]) for m in entries) / n,
-        }
-    save(decision / "validation-groups.json", group_metrics)
+    single_model = campaign_config.get("decision_protocol", {}).get("name") == replay_core_hours.V3_NAME
+    group_metrics: dict[str, dict[str, Any]] = {}
+    if not single_model:
+        # Descriptors of held-out labels permit validation residual grouping without
+        # consulting final evaluation labels or assigning full-model validation.
+        validation_ids = set(metrics["validation_pairs"])
+        validation = [r for r in labeled if pair(r) in validation_ids]
+        train = [r for r in labeled if pair(r) not in validation_ids]
+        write_table(decision / "validation.csv", validation)
+        write_table(decision / "validation-training.csv", train)
+        structure.analyze(
+            candidates_path=decision / "validation.csv",
+            labeled_path=decision / "validation-training.csv",
+            output_dir=decision / "validation-structure",
+            candidate_id_column="path_id",
+            reaction_smiles_column="rxn_smiles",
+            labeled_id_column="path_id",
+            labeled_reaction_smiles_column="rxn_smiles",
+            fingerprint_radius=2,
+            fingerprint_bits=2048,
+            density_neighbors=10,
+        )
+        validation_features: dict[str, list[dict[str, str]]] = defaultdict(list)
+        for row in table(decision / "validation-structure/structure-features.csv"):
+            validation_features[pair(row)].append(row)
+        groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for p, rows in validation_features.items():
+            ring = sum(float(r["product_ring_count"]) for r in rows) / len(rows)
+            groups["product_rings<=2" if ring <= 2 else "product_rings>2"].append(metrics["by_pair"][p])
+        group_metrics = {}
+        for name, entries in groups.items():
+            n = sum(int(m["n"]) for m in entries)
+            group_metrics[name] = {
+                "n_paths": n,
+                "n_pairs": len(entries),
+                "mae": sum(float(m["mae"]) * int(m["n"]) for m in entries) / n,
+                "rmse": math.sqrt(sum(float(m["rmse"]) ** 2 * int(m["n"]) for m in entries) / n),
+                "bias": sum(float(m["bias"]) * int(m["n"]) for m in entries) / n,
+            }
+        save(decision / "validation-groups.json", group_metrics)
     campaign_config = read(current.parent.parent / "experiment.json")
     save(decision / "pair-candidates.json", {"candidates": payloads})
     history = []
@@ -738,7 +744,7 @@ def _analyze(current: Path, state: dict[str, Any]) -> Path:
                 "round": read(prior / "task.json")["round"],
                 "selection": read(previous),
                 "function": read(prior / "response.json"),
-                "validation": read(prior / "model-metrics.json"),
+                ("pre_update" if single_model else "validation"): read(prior / "model-metrics.json"),
             }
         )
     save(
@@ -761,17 +767,19 @@ def _analyze(current: Path, state: dict[str, Any]) -> Path:
             "files": [
                 "pair-candidates.json",
                 "model-metrics.json",
-                "validation-groups.json",
+                *([] if single_model else ["validation-groups.json"]),
                 "acquisition-history.json",
                 "structure/structure-analysis.json",
                 "structure/structure-features.csv",
             ],
             "metric_scope": metrics["scope"],
             "context": {
-                "model_metrics": {
-                    "validation_mae": metrics["mae"],
-                    "validation_rmse": metrics["rmse"],
-                },
+                "model_metrics": ({
+                    "observed_pair_count": metrics["n_pairs"],
+                    **{f"pre_update_{k}": metrics[k] for k in ("mae", "rmse") if k in metrics},
+                } if single_model else {
+                    "validation_mae": metrics["mae"], "validation_rmse": metrics["rmse"],
+                }),
                 "sampled_distribution": {
                     "sampled_count": len(state["selected_ids"]),
                     "coverage_gap": sum(c["payload"]["sampled_novelty"] for c in payloads)
@@ -785,8 +793,11 @@ def _analyze(current: Path, state: dict[str, Any]) -> Path:
         value = read(task)
         value['decision_protocol'] = mae_protocol
         value['objective'] = replay_core_hours.objective(mae_protocol)
-        value['validation_policy'] = metrics['validation_policy']
-        if mae_protocol['name'] == replay_core_hours.NAME:
+        if single_model:
+            value['feedback_policy'] = metrics['feedback_policy']
+        else:
+            value['validation_policy'] = metrics['validation_policy']
+        if mae_protocol['name'] in replay_core_hours.NAMES:
             # The controller knows the replay oracle; decisions receive only timings
             # already revealed by the current selected set, never future costs.
             selected_ids = state['selected_ids']
@@ -842,7 +853,7 @@ def run_agent(task: Path, config: dict[str, Any]) -> Path:
                 'task_sha256': digest(task), 'acquisition_schema': replay_mae.SCHEMA,
                 'objective': replay_core_hours.objective(task_value['decision_protocol']), 'decision_action': 'replace',
                 'decision_source': 'controller-all-remaining',
-                'expression': '1', 'cost_expression': ('estimated_core_hours' if task_value['decision_protocol']['name'] == replay_core_hours.NAME else 'product_count * mean_product_atom_count'),
+                'expression': '1', 'cost_expression': ('estimated_core_hours' if task_value['decision_protocol']['name'] in replay_core_hours.NAMES else 'product_count * mean_product_atom_count'),
                 'hypothesis': 'All remaining pairs are required by the frozen sample budget.',
                 'expected_effect': 'Complete the remaining candidate pool; ranking cannot affect selection.',
                 'rationale': 'All remaining candidates must be selected; the controller records the selection without invoking the model.',

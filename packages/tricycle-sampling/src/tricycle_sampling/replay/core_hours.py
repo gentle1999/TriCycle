@@ -7,6 +7,8 @@ import statistics
 from typing import Any
 
 NAME = "autonomous-core-hours-mae-v1"
+V3_NAME = "autonomous-core-hours-mae-v3"
+NAMES = (NAME, V3_NAME)
 OBJECTIVE = "minimize-ground-truth-mae-at-core-hour-budget"
 
 
@@ -22,7 +24,7 @@ def budgets(value: Any) -> list[float]:
 
 
 def objective(protocol: dict[str, Any] | None) -> str:
-    return OBJECTIVE if protocol and protocol.get("name") == NAME else "minimize-generalization-mae"
+    return OBJECTIVE if protocol and protocol.get("name") in NAMES else "minimize-generalization-mae"
 
 
 def cost_evidence(

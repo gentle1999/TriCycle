@@ -34,15 +34,17 @@ def settings(config: dict[str, Any]) -> dict[str, Any] | None:
     value = config["decision_protocol"]
     if not isinstance(value, Mapping):
         raise ValueError("decision_protocol must be a table")
-    if value.get("name") not in (NAME, replay_core_hours.NAME) or config.get("acquisition_policy"):
+    if value.get("name") not in (NAME, *replay_core_hours.NAMES) or config.get("acquisition_policy"):
         raise ValueError("MAE protocol requires an autonomous protocol and no fixed cost policy")
     allowed = {"name", "feedback", "review", "objective"}
-    if value["name"] == replay_core_hours.NAME:
+    if value["name"] in replay_core_hours.NAMES:
         allowed.update({"evaluation_budgets_core_hours", "guidance"})
     validate_fields(value, allowed, context="decision_protocol")
     objective = replay_core_hours.objective(dict(value))
     if "objective" in value and value["objective"] != objective:
         raise ValueError("decision_protocol.objective differs from the selected protocol")
+    if value["name"] == replay_core_hours.V3_NAME and "validation_panels" in config:
+        raise ValueError("v3 does not accept auxiliary validation panels")
     strategy = config.get("sampling_strategy", "intelligent")
     if strategy != "intelligent" and (
         strategy not in LITERATURE_BASELINE_STRATEGIES
@@ -56,10 +58,10 @@ def settings(config: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("batch review requires feedback")
     result: dict[str, Any] = {"name": value["name"], "feedback": value.get("feedback", False),
               "review": value.get("review", False), "objective": objective}
-    if value["name"] == replay_core_hours.NAME:
+    if value["name"] in replay_core_hours.NAMES:
         result["evaluation_budgets_core_hours"] = replay_core_hours.budgets(value.get("evaluation_budgets_core_hours"))
     if value.get("guidance") is not None:
-        if (value["guidance"] != replay_cost_guidance.NAME or value["name"] != replay_core_hours.NAME
+        if (value["guidance"] != replay_cost_guidance.NAME or value["name"] not in replay_core_hours.NAMES
                 or not result["feedback"] or not result["review"]):
             raise ValueError("coverage/cost guidance requires core-hour MAE, feedback and batch review")
         result["guidance"] = replay_cost_guidance.NAME
@@ -126,7 +128,7 @@ def prompt(brief: dict[str, Any], *, review: dict[str, Any] | None = None) -> st
         "rationale: 2-4 concise English sentences, <=120 words; author_notes: concise English analysis <=600 words. "
         "Return schema JSON directly. No tools, file access, logs, hashes or table reproduction.\n"
     )
-    if brief.get("decision_protocol", {}).get("name") == replay_core_hours.NAME:
+    if brief.get("decision_protocol", {}).get("name") in replay_core_hours.NAMES:
         if brief.get("objective") != replay_core_hours.OBJECTIVE or not brief.get("core_hour_budget"):
             raise ValueError("core-hour decision brief lacks its objective or resource evidence")
         instruction = instruction.replace(
@@ -178,6 +180,16 @@ def prompt(brief: dict[str, Any], *, review: dict[str, Any] | None = None) -> st
             "and proposal comparison: if your batch costs more or covers less, justify the tradeoff. "
             "No ground-truth outcomes, unselected labels or measured future costs are supplied.\n"
         )
+    if brief.get("decision_protocol", {}).get("name") == replay_core_hours.V3_NAME:
+        instruction = instruction.replace(
+            "Auxiliary validation is not main-model validation; small fixed panels cannot establish "
+            "global accuracy or causality. ",
+            "V3 uses one main model and no auxiliary model or validation split. "
+            "Only previous-main-checkpoint errors on newly revealed labels supply error feedback. "
+            "Initial-round and no-new-label feedback is unavailable, not zero error. "
+            "Batches differ in selection and difficulty; do not interpret cross-batch errors as "
+            "global accuracy trends or substitute training errors. ",
+        ).replace("A tiny proxy panel does not establish ground-truth accuracy. ", "")
     material = {k: v for k, v in brief.items() if k not in (
         "evidence_hashes", "task_sha256", "structure_provenance", "compiler_sha256")}
     recent = brief.get('recent_functions', [])
@@ -213,13 +225,14 @@ def aggregate(entries: list[dict[str, Any]]) -> dict[str, Any]:
 
 def feedback(current: Path, candidates: list[dict[str, Any]],
              history: list[dict[str, Any]], groups: dict[str, Any]) -> dict[str, Any]:
-    """Only revealed-label residuals and the fixed auxiliary panel enter feedback."""
+    """Compile revealed-label feedback; only v1 also includes an auxiliary panel."""
     from tricycle_sampling.replay.campaign import read
 
     model = read(current / "result/model-metrics.json")
+    single_model = model.get("feedback_policy") == "main-model-pre-update"
     prior = history[-1] if history else None
     comparison: dict[str, Any] = {"comparable": False}
-    if prior:
+    if prior and not single_model:
         old = prior["validation"]
         if set(old["validation_pairs"]) == set(model["validation_pairs"]):
             comparison = {
@@ -253,11 +266,25 @@ def feedback(current: Path, candidates: list[dict[str, Any]],
     for candidate in candidates:
         p = candidate["payload"]
         group = groups.get(region(p), {})
-        p["validation_region_mae"] = float(group.get("mae", model["mae"]))
-        p["validation_region_bias"] = float(group.get("bias", model["bias"]))
-        p["validation_region_pairs"] = int(group.get("n_pairs", 0))
+        if not single_model:
+            p["validation_region_mae"] = float(group.get("mae", model["mae"]))
+            p["validation_region_bias"] = float(group.get("bias", model["bias"]))
+            p["validation_region_pairs"] = int(group.get("n_pairs", 0))
         for kind in ("epistemic", "aleatoric", "predictive"):
             p[kind+"_variance_per_product"] = p[kind+"_variance"]/p["product_count"]
+    if single_model:
+        return {
+            "schema": "tricycle.mae-feedback/v3",
+            "feedback_policy": "main-model-pre-update",
+            "previous_hypothesis": prior["function"].get("hypothesis", "") if prior else "",
+            "previous_expected_effect": prior["function"].get("expected_effect", "") if prior else "",
+            "pre_update_selected_label_errors": prequential,
+            "previous_batch_outcome": selected_feedback,
+            "region_feature_definition": "pair-average product ring count <=2 vs >2 on the previous selected batch",
+            "limits": ["No auxiliary model or validation subset.",
+                       "Missing errors are unavailable, not zero.",
+                       "Selected-batch errors are not population MAE, comparable cross-round trends, or causal sampling gains."],
+        }
     return {
         "schema": "tricycle.mae-feedback/v1",
         "fixed_panel_comparison": comparison,
@@ -321,7 +348,7 @@ def review(directory: Path, response: dict[str, Any]) -> dict[str, Any]:
                                      for c in selected[:6]],
               "limits": "No labels or generalization outcome for the proposed batch are available."}
     result["proposal_sha256"] = digest(directory / "response.json")
-    if task.get('decision_protocol', {}).get('name') == replay_core_hours.NAME:
+    if task.get('decision_protocol', {}).get('name') in replay_core_hours.NAMES:
         result['resource_diagnostics'] = replay_core_hours.ranking_diagnostics(
             ranked, task['budget'], read(directory / 'pair-candidates.json')['candidates'])
     if task.get('decision_protocol', {}).get('guidance') == replay_cost_guidance.NAME:

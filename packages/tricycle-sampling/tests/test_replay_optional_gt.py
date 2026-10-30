@@ -9,8 +9,9 @@ from tricycle_core.toml import dump_toml
 from tricycle_sampling.replay import campaign, runtime_records
 
 
+@pytest.mark.parametrize('protocol', ['autonomous-mae-v1', 'autonomous-core-hours-mae-v3'])
 @pytest.mark.parametrize('evaluate_gt', [False, True])
-def test_prepare_without_gt_readiness_and_stage_selected_labels(tmp_path, monkeypatch, evaluate_gt):
+def test_prepare_without_gt_readiness_and_stage_selected_labels(tmp_path, monkeypatch, evaluate_gt, protocol):
     common = tmp_path / 'baseline/bohr-input/dpa-fined-rits-da/common'
     common.mkdir(parents=True)
     labels = [dict(path_id=f'p{i}', source_mapped_reaction_id=f'p{i}', source_row_index=i,
@@ -45,7 +46,8 @@ def test_prepare_without_gt_readiness_and_stage_selected_labels(tmp_path, monkey
     monkeypatch.setattr(runtime_records, 'initialize', lambda *a: None)
     config = {'experiment_id': 'no-gt-test', 'readiness': str(tmp_path / 'readiness.toml'),
               'evaluate_gt': evaluate_gt, 'asset_store': str(tmp_path / 'store'), 'bohr': environment,
-              'decision_protocol': {'name': 'autonomous-mae-v1', 'feedback': True},
+              'decision_protocol': {'name': protocol, 'feedback': True,
+                                    **({'evaluation_budgets_core_hours': [100, 200]} if protocol.endswith('v3') else {})},
               'prior_structures': {'path': str(prior), 'sha256': file_sha256(prior)}}
     dump_toml(tmp_path / 'request.toml', config)
     root = campaign.prepare(tmp_path / 'request.toml', tmp_path / 'run')
@@ -65,7 +67,11 @@ def test_prepare_without_gt_readiness_and_stage_selected_labels(tmp_path, monkey
     assert ('evaluation_sha256' in request) == evaluate_gt
     training = campaign.table(input_file(current, 'training.csv'))
     assert {campaign.pair(r) for r in training} == set(state['selected_ids'])
-    assert set(frozen['validation_panels']['0']) <= set(state['selected_ids'])
+    if protocol.endswith('v3'):
+        assert 'validation_panels' not in frozen
+        assert 'validation_pair_ids' not in request
+    else:
+        assert set(frozen['validation_panels']['0']) <= set(state['selected_ids'])
     assert all(float(r['G_T_activate']) == 0 for r in campaign.table(input_file(current, 'candidates.csv')))
 
 

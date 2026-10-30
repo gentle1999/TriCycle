@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """One historical-replay SAR round; no sampling and no remote submission.
 
-The full model follows the frozen baseline recipe. An auxiliary model is trained
-from scratch on 80% of revealed substrate pairs, never from the full checkpoint.
-Only this auxiliary model supplies acquisition validation errors.
+The main model follows the frozen baseline recipe. V1 fits an independent
+auxiliary model excluding its fixed panel (or deterministic holdout). V3 fits
+only the main model and uses previous-checkpoint errors on newly revealed labels.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from tricycle_sar.predictions import validate_rows
 from tricycle_sar.sampling_runtime import verify as verify_sar_runtime
 
 from tricycle_sampling import trajectory_worker as baseline
+from tricycle_sampling.replay.core_hours import V3_NAME
 from tricycle_sampling.replay.results import publish_training_results
 
 
@@ -91,6 +92,9 @@ def _run(request_path: Path, work: Path) -> None:
         raise ValueError("cannot bootstrap model without revealed labels")
     recipe = request["training"]
     previous = root / "previous.pt"
+    single_model = request.get("mae_protocol", {}).get("name") == V3_NAME
+    if single_model and "validation_pair_ids" in request:
+        raise ValueError("v3 does not accept an auxiliary validation panel")
     pre_update_seconds = 0.0
     if request.get('mae_protocol'):
         from tricycle_sampling.replay.mae import pre_update
@@ -147,7 +151,13 @@ def _run(request_path: Path, work: Path) -> None:
             },
         )
     full_elapsed = time.monotonic() - started - pre_update_seconds
-    if request["need_decision"]:
+    if request["need_decision"] and single_model:
+        _write_json(output / "model-metrics.json", {
+            **pre_metrics, "unit": "kcal/mol", "role": "selected-batch-pre-update",
+            "feedback_policy": "main-model-pre-update",
+            "status": pre_metrics.get("status", "available"),
+        })
+    if request["need_decision"] and not single_model:
         # Split by substrate pair, never by individual reaction path.
         pairs = sorted(
             {pair(r) for r in labels},
@@ -202,7 +212,7 @@ def _run(request_path: Path, work: Path) -> None:
             "source_revision": request["source_revision"],
             "sar_backend": request["sar_backend"],
             "full_fit_infer_seconds": full_elapsed,
-            "validation_seconds": time.monotonic() - started - full_elapsed - pre_update_seconds,
+            "validation_seconds": 0.0 if single_model else time.monotonic() - started - full_elapsed - pre_update_seconds,
             **({'pre_update_seconds': pre_update_seconds} if request.get('mae_protocol') else {}),
             "output_references": output_references,
             "outputs": {

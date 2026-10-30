@@ -260,6 +260,7 @@ def test_matched_suite_freezes_all_non_strategy_inputs(tmp_path: Path) -> None:
             "source_revision": "fixed",
             "evaluation_sha256": "gt",
             "validation_panels": {},
+            "decision_protocol": request["decision_protocol"],
             "sar_backend": {"source_revision": "fixed", "method_id": "shared-backend"},
             "private_hashes": {"pair-pool.csv": "pool"},
             "assets_hashes": {"worker.py": "worker"},
@@ -281,6 +282,8 @@ def test_matched_suite_freezes_all_non_strategy_inputs(tmp_path: Path) -> None:
         root = suite.prepare_suite(path, tmp_path / "suite")
     plan = json.loads((root / "suite.json").read_text())
     assert len(plan["experiments"]) == 5
+    assert all(item["decision_protocol"]["name"] == "autonomous-mae-v1"
+               for item in plan["experiments"])
     assert plan["sar_backend"] == {"source_revision": "fixed", "method_id": "shared-backend"}
     assert plan["maximum_sar_jobs"] == 1000
     assert len({json.dumps(x["shared_protocol"], sort_keys=True) for x in plan["experiments"]}) == 1

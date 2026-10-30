@@ -87,11 +87,19 @@ def audit_decision(selection_path: Path) -> dict[str, Any]:
     if [row['candidate_id'] for row in ranked[:task['budget']]] != selection['candidate_ids']:
         raise ValueError('selected IDs do not match the independently replayed ranking')
     model = json.loads(rio.read_text(directory / 'model-metrics.json'))
-    if set(model['training_pairs']) & set(model['validation_pairs']) or len(model['validation_pairs']) != 8:
-        raise ValueError('fixed auxiliary validation panel isolation failed')
     config = json.loads(rio.read_text(directory.parents[2] / 'experiment.json'))
-    if set(model['validation_pairs']) != set(config['validation_panels'][str(task['seed'])]):
-        raise ValueError('validation panel differs from frozen initial panel')
+    from tricycle_sampling.replay.core_hours import V3_NAME
+    if task.get('decision_protocol', {}).get('name') == V3_NAME:
+        audit_pre_update(directory.parent)
+        if model != json.loads(rio.read_text(directory.parent / 'result/model-metrics.json')):
+            raise ValueError('v3 decision feedback differs from worker output')
+        if 'validation_panels' in config or 'validation_policy' in task:
+            raise ValueError('v3 must not contain auxiliary validation panels')
+    else:
+        if set(model['training_pairs']) & set(model['validation_pairs']) or len(model['validation_pairs']) != 8:
+            raise ValueError('fixed auxiliary validation panel isolation failed')
+        if set(model['validation_pairs']) != set(config['validation_panels'][str(task['seed'])]):
+            raise ValueError('validation panel differs from frozen initial panel')
     from tricycle_sampling.replay import core_hours as replay_core_hours
     if spec['objective'] == replay_core_hours.OBJECTIVE:
         resource = task['context']['core_hour_budget']
@@ -125,6 +133,46 @@ def audit_decision(selection_path: Path) -> dict[str, Any]:
             'candidate_count': len(ids), 'selected_count': task['budget'],
             'request_sha256': digest(request_path), 'checkpoint_sha256': checkpoint_hash,
             'acquisition_function': definition, 'status': 'verified'}
+
+
+def audit_pre_update(current: Path) -> None:
+    """Recompute v3 feedback against new labels and the previous main checkpoint."""
+    from tricycle_sampling.replay.campaign import read, table
+    from tricycle_sampling.replay.mae import pre_update
+    from tricycle_sampling.replay.worker import pair
+
+    request = read(input_file(current, 'request.json'))
+    if 'validation_pair_ids' in request:
+        raise ValueError('v3 worker contains an auxiliary panel')
+    result = current / 'result'
+    report = read(result / 'worker-report.json')
+    if any('validation' in name for name in report['outputs']):
+        raise ValueError('v3 worker published auxiliary validation outputs')
+    observed = read(result / 'pre-update-metrics.json')
+    new = table(input_file(current, 'newly-revealed.csv'))
+    if request['round_index'] and new:
+        predictions = table(result / 'pre-update-predictions.csv')
+        expected_rows = {r['path_id']: r for r in new}
+        if (len(predictions) != len(expected_rows)
+                or {r['path_id'] for r in predictions} != set(expected_rows)
+                or any(pair(r) != pair(expected_rows[r['path_id']])
+                       or float(r['target']) != float(expected_rows[r['path_id']]['G_T_activate'])
+                       for r in predictions)):
+            raise ValueError('v3 pre-update predictions differ from newly revealed labels')
+        expected = pre_update(predictions, digest(input_file(current, 'previous.pt')))
+    else:
+        expected = {'scope': 'previous main checkpoint before update',
+                    'status': 'initial-round' if request['round_index'] == 0 else 'no-new-labels',
+                    'n_pairs': 0, 'by_pair': {}}
+    if observed != expected:
+        raise ValueError('v3 pre-update metrics or previous checkpoint binding changed')
+    if request['need_decision']:
+        model = read(result / 'model-metrics.json')
+        expected_model = {**expected, 'unit': 'kcal/mol', 'role': 'selected-batch-pre-update',
+                          'feedback_policy': 'main-model-pre-update',
+                          'status': expected.get('status', 'available')}
+        if model != expected_model:
+            raise ValueError('v3 model feedback differs from pre-update evidence')
 
 
 def reported_training_device(path: Path) -> str | None:
@@ -183,6 +231,9 @@ def audit_lifecycle(plan: dict[str, Any]) -> dict[str, Any]:
                     if worker['request_sha256'] != digest(request_path):
                         raise ValueError('worker request binding mismatch')
                     check_hashes(current / 'result', worker['outputs'])
+                    from tricycle_sampling.replay.core_hours import V3_NAME
+                    if request.get('mae_protocol', {}).get('name') == V3_NAME:
+                        audit_pre_update(current)
                     if request.get('evaluate_gt', True) != config.get('evaluate_gt', True):
                         raise ValueError('worker evaluation mode differs from experiment')
                     if config.get('evaluate_gt', True):

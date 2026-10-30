@@ -1,0 +1,53 @@
+# V3: one main model, no auxiliary validation; preparation is local only.
+agent_command = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check"]
+agent_timeout_seconds = 600
+fixed_seed = 42
+max_decision_attempts = 3
+poll_seconds = 60
+sampling_experiment = "tricycle.matched-sampling/v1"
+sampling_strategy = "intelligent"
+experiment_id = "intelligent-sampling-v3-dpa"
+readiness = "/Users/hx_group/proj/TriCycle/artifacts/datasets/2026-10-23/23-54-42.850148+0800/v5-five-method-sampling-inputs/dpa-readiness.toml"
+asset_store = "/Users/hx_group/proj/TriCycle/artifacts/task-assets"
+evaluate_gt = true
+
+[decision_agent]
+model = "gpt-6-luna"
+reasoning_effort = "max"
+
+[decision_protocol]
+evaluation_budgets_core_hours = [50000.0, 75000.0, 100000.0, 150000.0, 200000.0, 250000.0, 300000.0]
+feedback = true
+guidance = "coverage-cost-guided-v1"
+name = "autonomous-core-hours-mae-v3"
+objective = "minimize-ground-truth-mae-at-core-hour-budget"
+review = true
+
+[rollout]
+pilot_evaluations = 0
+
+[rxnresid]
+revision = "868e74fdc342df069055f2776ac46cd6a3d3ff28"
+
+[training]
+epochs = 450
+batch_size_paths = 512
+device = "auto"
+mixed_precision = "no"
+
+[training.hyperparameters]
+loss_evidential = 0.1
+learning_rate = 0.0003
+component_learning_rate = 0.0006
+patience = 250
+
+[prior_structures]
+path = "/Users/hx_group/proj/TriCycle/artifacts/datasets/2026-10-23/23-54-42.850148+0800/v5-five-method-sampling-inputs/prior-structures.csv"
+sha256 = "2b019b5a379560ce99c3204d62e92552a68b6b240496f23f22cc6a8777484065"
+
+[bohr]
+image = "registry.dp.tech/dptech/dp/native/prod-23278/dl:260828"
+machine_type = "c6_m60_1 * NVIDIA 4090"
+max_reschedule_times = 2
+max_run_time = 1440
+project_id = "4657140"

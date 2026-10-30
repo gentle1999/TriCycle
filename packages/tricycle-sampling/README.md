@@ -315,6 +315,15 @@ separately for comparison. Workers do not replace frozen values with defaults;
 native refits inherit their own trajectory's checkpoint configuration. Acquisition
 batch size counts substrate pairs independently of the training path batch size.
 
+## Intelligent sampling v3
+
+The adopted default is `autonomous-core-hours-mae-v3`. It reuses the v1 full-pool replay lifecycle with one
+main model and no auxiliary validation split. Feedback uses previous-main-model
+errors on newly revealed labels before training, with explicit unavailable
+initial/no-label states. See the [v3 protocol](../../docs/intelligent-sampling-v3.md)
+and [request](../../configs/intelligent-sampling-v3.toml). Existing v1 bindings
+and records remain distinct; prepare new trajectories for v3.
+
 ## Agent-authored acquisition and custom strategies
 
 `agent-authored-acquisition` accepts `metadata.agent_acquisition` and executes authored expressions in a safe numerical DSL. Upstream callers invoke models and prepare structural evidence. Supported contracts are `tricycle.agent-acquisition/v1` and the MAE protocol's `v2`, each with its own input constraints. v1 requires formulas combining novelty, model quality, sampling distribution, and cost. v2 allows evidence-based signal selection; its cost expression must remain a verifiable positive estimate but need not penalize the score.
@@ -358,7 +367,7 @@ An explicitly authorized repair of an active decision controller may use `decisi
 
 For an exhausted decision, explicit recovery authorization can add at most three correction attempts for that task via `decision/recovery-authorization.json` (`tricycle.decision-recovery/v1`). Required fields are `task_sha256`, `original_maximum`, `additional_attempts` (integer 1–3), `authorization`, `reason`, and `original_rejections`, mapping original one-based attempt numbers as strings to their `rejection.json` hashes. Preserve counters and archives; additional attempts continue their numbering. Pause supervision and acquire seed-operation locks before applying a repair or resuming only the affected blocked stages. Record the intervention and recovery outcomes in retrospective comparisons.
 
-Workers place training temporary files in `work/round/`; download selectors include only `outputs/round/`. An explicit output list publishes one main-model weight file, auxiliary-model weights, predictions, metrics, generated configuration, and necessary training logs/summaries. Previous uploaded weights, `refit-input.pt`, raw/preprocessed training data, and duplicate main-model weights are excluded.
+Workers place training temporary files in `work/round/`; download selectors include only `outputs/round/`. An explicit output list publishes one main-model weight file, predictions, metrics, generated configuration, and necessary training logs/summaries. Only explicitly selected v1 protocols additionally publish auxiliary-model weights. Previous uploaded weights, `refit-input.pt`, raw/preprocessed training data, and duplicate main-model weights are excluded.
 
 Replay timeouts retain bounded restart opportunities. A failed agent invocation is terminated before retry; its files go to `decision/timeout-attempts/proposal/` or `review/`. Each stage permits three timeout restarts, separate from scientific correction attempts. Review restarts preserve the validated proposal. Authentication errors do not enter this path. Status/download operations retain their established adapter retries and controller backoff.
 
