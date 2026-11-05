@@ -1,8 +1,9 @@
 # Reproduce the frozen data and sampling studies
 
-This repository commits executable procedures and requests. The frozen inputs,
-execution records, predictions, figures, and eventual Zenodo packages stay
-outside Git. Keep the input directories intact when transferring them; use a
+This repository commits executable procedures, requests, and the small GT
+five-fold dataset. Larger frozen inputs, execution records, predictions,
+figures, and eventual Zenodo packages stay outside Git. Keep the external input
+directories intact when transferring them; use a
 new output directory for every rerun. The requests select the current packaged
 implementation, so a rerun records its actual source binding rather than
 claiming bitwise identity with an earlier worker.
@@ -41,7 +42,9 @@ uv run --package tricycle-agent python -m tricycle_sampling.active_learning veri
 
 ## Ground-truth grouped five-fold benchmark
 
-The frozen `dataset.csv` and `splits.csv` are shared by two independent requests:
+The frozen [dataset](../data/gt-v5-fivefold/dataset.csv) and
+[grouped split](../data/gt-v5-fivefold/splits.csv) are tracked in Git and shared
+by two independent requests:
 [ten non-RxnResid models](../configs/reproducibility/gt-v5-ten-model-fivefold.toml)
 and [RxnResid alone](../configs/reproducibility/gt-v5-rxnresid-fivefold.toml).
 Both reuse the existing grouped folds and current SAR protocol catalog;

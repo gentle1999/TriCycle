@@ -76,6 +76,23 @@ Use `--live` only for authorized external operations. Destructive capabilities a
 
 `tricycle-agent campaign` supervises persistent exploration, starting from an existing Bohr batch and coordinating monitoring, downloads, analysis, selection, and preparation of the next batch. See the [exploration-campaign skill](.agents/skills/exploration-campaign/SKILL.md) for inputs and recovery. The two sampling-replay execution entry points are described in the [sampling guide](docs/intelligent-replay.md).
 
+## Reproducing the frozen studies
+
+Start with the [reproduction guide](docs/reproduce-frozen-studies.md). It covers three independent workflows: verify or rebuild the four frozen reaction spaces, prepare the GT grouped five-fold benchmark with RxnResid as a separate run, and prepare intelligent-sampling and literature-baseline trajectories. The small GT [dataset and fixed splits](data/gt-v5-fivefold/) are tracked here; the larger space and sampling inputs remain external frozen assets.
+
+From the repository root, these commands check the four-space input and prepare the two GT benchmark requests locally:
+
+```bash
+uv run --package tricycle-agent python -m tricycle_sampling.active_learning verify-frozen-db \
+  --config configs/frozen-sampling-space.toml
+uv run --all-packages python -m tricycle_sar benchmark prepare \
+  --config configs/reproducibility/gt-v5-ten-model-fivefold.toml --run-dir /path/to/new-ten-model-run
+uv run --all-packages python -m tricycle_sar benchmark prepare \
+  --config configs/reproducibility/gt-v5-rxnresid-fivefold.toml --run-dir /path/to/new-rxnresid-run
+```
+
+The guide provides the remaining checks and sampling request generation. These preparation commands do not train or submit jobs. Execution records and results stay outside Git for a later Zenodo deposit.
+
 ## Documentation and run artifacts
 
 The [documentation index](docs/README.md) covers interfaces, protocols, operations, and development. Default run directories follow `runs/YYYY-MM-DD/HH-MM-SS.ffffff±ZZZZ/<run-id>` in the host's local timezone. Explicit directories and recovery paths are preserved as requested.
