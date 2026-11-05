@@ -1,0 +1,24 @@
+strategy = "neves-regression-rbmal"
+revealed_csv = "@INPUT_ROOT@/revealed-@SEED2@.csv"
+pool_csv = "@INPUT_ROOT@/pool-@SEED2@.csv"
+substrates_csv = "@INPUT_ROOT@/substrates.csv"
+budget = 40
+seed = 42
+
+[model]
+assets = "@BEE_ASSETS@"
+batch_size = 16
+device = "cuda"
+dropout_passes = 30
+enrichment = "unavailable-zero"
+epochs = 20
+learning_rate = 2e-05
+weight_decay = 0.0
+
+[model.asset_hashes]
+"config.json" = "d2c2772966e43cf99ff32f0369a6144091c2d2659605ef08a6aad496eb9fce89"
+"pytorch_model.bin" = "d7d614891ded6cbb87dccd7ff6511be0d7320aa85b0131d98acd70f83f99900c"
+"vocab.txt" = "a9c8f2af814c65563ee50b1b3975733b7fdc6491b8aa0b9948d698e5f211595b"
+
+[acquisition]
+pairs_per_ene = 4

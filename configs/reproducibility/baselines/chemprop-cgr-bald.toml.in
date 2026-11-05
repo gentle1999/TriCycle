@@ -1,0 +1,25 @@
+strategy = "chemprop-cgr-bald"
+revealed_csv = "@INPUT_ROOT@/revealed-@SEED2@.csv"
+pool_csv = "@INPUT_ROOT@/pool-@SEED2@.csv"
+substrates_csv = "@INPUT_ROOT@/substrates.csv"
+budget = 40
+seed = 42
+
+[model]
+batch_size = 64
+depth = 3
+device = "cuda"
+dropout = 0.0
+ensemble_size = 10
+epochs = 100
+ffn_hidden_dim = 300
+ffn_num_layers = 1
+folds = 5
+member_workers = 2
+message_hidden_dim = 300
+num_workers = 4
+residual_floor = 1e-06
+warmup_epochs = 2
+
+[acquisition]
+quadrature_order = 64

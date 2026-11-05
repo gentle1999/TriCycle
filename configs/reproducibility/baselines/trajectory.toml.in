@@ -1,0 +1,10 @@
+round_request = "@ROUND_REQUEST@"
+oracle_csv = "@INPUT_ROOT@/rits-zero-shot-da-labels.csv"
+evaluation_csv = "@INPUT_ROOT@/ground-truth-labels.csv"
+costs_csv = "@INPUT_ROOT@/rits-zero-shot-da-costs.csv"
+cost_provenance = "Latest v5 requested-pair-costs.csv requested_total_core_hours, unique input pairs, all failures/retries and initialization included, CPU seconds / 3600; no SAR or agent overhead. Source hashes: @INPUT_ROOT@/bindings.json"
+evaluation_points = 40
+replay_mode = "historical-label-replay"
+candidates_csv = "@INPUT_ROOT@/candidates.csv"
+initial_pairs_csv = "@INPUT_ROOT@/attempted-@SEED2@.csv"
+sampling_seed = @SEED@

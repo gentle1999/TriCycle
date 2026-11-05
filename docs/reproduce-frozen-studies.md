@@ -1,0 +1,105 @@
+# Reproduce the frozen data and sampling studies
+
+This repository commits executable procedures and requests. The frozen inputs,
+execution records, predictions, figures, and eventual Zenodo packages stay
+outside Git. Keep the input directories intact when transferring them; use a
+new output directory for every rerun. The requests select the current packaged
+implementation, so a rerun records its actual source binding rather than
+claiming bitwise identity with an earlier worker.
+
+## Four database spaces
+
+The four-space input is selected by
+[`configs/frozen-sampling-space.toml`](../configs/frozen-sampling-space.toml):
+ground truth for evaluation, and DPA-finetuned RitS, zero-shot RitS, and AutoDE
+as candidate collections. The snapshot contains native exports, adapted
+collections, and separate all-input-pair cost ledgers. Verify that frozen input
+before using any of the downstream requests:
+
+```bash
+uv run --package tricycle-agent python -m tricycle_sampling.active_learning verify-frozen-db \
+  --config configs/frozen-sampling-space.toml
+```
+
+To regenerate a space from the frozen **source export** and cost inputs, use the
+snapshot's `audit/source-export` and `audit/input-pair-costs` directories as
+inputs to `freeze-db`; write the new snapshot and pin outside the checkout's
+maintained configuration. The live database export procedure and project
+selection are in [`configs/database-sampling-pools.toml`](../configs/database-sampling-pools.toml)
+and [frozen sampling spaces](frozen-sampling-space.md). A new live export is a
+new input version, not a replay of the frozen one.
+
+```bash
+uv run --package tricycle-agent python -m tricycle_sampling.active_learning freeze-db \
+  --root /path/to/frozen-space/audit/source-export \
+  --input-cost-root /path/to/frozen-space/audit/input-pair-costs \
+  --snapshot-id reproduced-space --output-root /path/to/new-snapshot \
+  --pin-config /path/to/new-pin.toml
+uv run --package tricycle-agent python -m tricycle_sampling.active_learning verify-frozen-db \
+  --config /path/to/new-pin.toml
+```
+
+## Ground-truth grouped five-fold benchmark
+
+The frozen `dataset.csv` and `splits.csv` are shared by two independent requests:
+[ten non-RxnResid models](../configs/reproducibility/gt-v5-ten-model-fivefold.toml)
+and [RxnResid alone](../configs/reproducibility/gt-v5-rxnresid-fivefold.toml).
+Both reuse the existing grouped folds and current SAR protocol catalog;
+RxnResid uses the package-owned fixed CV profile. Do not resplit or combine its
+separate tuning run with the other models' task history.
+
+```bash
+uv run --all-packages python -m tricycle_sar benchmark prepare \
+  --config configs/reproducibility/gt-v5-ten-model-fivefold.toml --run-dir /path/to/new-ten-model-run
+uv run --all-packages python -m tricycle_sar benchmark check --run-dir /path/to/new-ten-model-run
+uv run --all-packages python -m tricycle_sar benchmark prepare \
+  --config configs/reproducibility/gt-v5-rxnresid-fivefold.toml --run-dir /path/to/new-rxnresid-run
+uv run --all-packages python -m tricycle_sar benchmark check --run-dir /path/to/new-rxnresid-run
+```
+
+For execution, supply the fixed model assets required by the SAR catalog,
+prepare requests using `python -m tricycle_sar requests --benchmark-run ...
+--out-dir ... --group-config ...`, then follow the existing Bohr batch lifecycle
+in [SAR five-fold benchmarks](../.agents/skills/sar-benchmark/SKILL.md).
+Preparation and checking do not submit or train. Collect and publish only
+completed five-fold predictions into ignored output directories.
+
+## Intelligent sampling and regression baselines
+
+The [v3 intelligent request](../configs/intelligent-sampling-v3.toml) binds the
+frozen V5 DPA readiness file, five initial sets, prior structures, training
+recipe, and separate GT evaluation. Its existing campaign controller can start
+from those inputs:
+
+```bash
+uv run --package tricycle-agent python -m tricycle_sampling.replay.campaign prepare \
+  --config configs/intelligent-sampling-v3.toml --run-dir /path/to/new-v3-run
+```
+
+The four regression-baseline combinations use the same frozen five-seed input
+bundle but the zero-shot proxy oracle and their own fixed model protocols. They
+are independent comparator trajectories, not an identical-learner ablation of
+v3. Generate their 20 round/trajectory requests without copying historical run
+records into Git:
+
+```bash
+uv run --all-packages python tools/materialize_v5_baseline_requests.py \
+  --config configs/reproducibility/v5-baseline-inputs.toml \
+  --out-dir /path/to/new-baseline-requests
+uv run --all-packages tricycle-agent regression-trajectory plan \
+  --request /path/to/new-baseline-requests/neves-regression-rbmal/seed-00/trajectory.toml
+```
+
+Apply `regression-trajectory plan` to every generated request, then prepare
+each with an explicit `--group-config` and a fresh `--out-dir`. The
+[regression-baseline procedure](../.agents/skills/regression-baseline/SKILL.md)
+defines Bohr submission, collection, and independent trajectory verification.
+The generator accepts `--input-root` and `--bee-assets` when a frozen bundle is
+mounted elsewhere; the underlying model requests retain their existing asset
+checks. Its templates preserve the established model, acquisition, seed, batch,
+cost, and evaluation settings.
+
+Do not place completed trajectories, worker logs, snapshots, figure data, or
+their package inventory in Git. Retain them with the frozen inputs for a later
+Zenodo deposit; cite the repository commit and the deposit together when
+publishing the comparison.

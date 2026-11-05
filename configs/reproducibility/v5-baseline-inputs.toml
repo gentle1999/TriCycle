@@ -1,0 +1,5 @@
+# Frozen input bundle for the four regression baselines and five initial draws.
+input_root = "../../artifacts/datasets/2026-10-23/23-54-42.850148+0800/v5-five-method-sampling-inputs"
+bee_assets = "../../artifacts/model-assets/bee-usptoep20"
+seeds = [0, 1, 2, 3, 4]
+strategies = ["neves-regression-rbmal", "minot-regression-bald", "chemprop-cgr-bald", "chemprop-cgr-kb"]

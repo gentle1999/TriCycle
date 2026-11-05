@@ -1,5 +1,5 @@
 {
   "schema": "tricycle.sar.backend-reference/v2",
   "manifest": "../packages/tricycle-sar/src/tricycle_sar/backends/catalog.json",
-  "sha256": "50e1cc91f267daf84ea3875d7c87cc4c4a5c5b45a2d17cb72b32df7342592168"
+  "sha256": "d969e72c520790776d4e0b2a7c30a0fbbb921be5e50a21033d3abaec60f70f88"
 }

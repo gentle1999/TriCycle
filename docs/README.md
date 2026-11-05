@@ -35,3 +35,4 @@ Offline statistics, SAR and sampling figures, and their dependency lock live in 
 
 - [Reproducible result packages](reproducible-results.md): portable observations,
   independent verification, language comparisons, and scoped method identities.
+- [Frozen-study reproduction](reproduce-frozen-studies.md): four spaces, GT five-fold requests, and intelligent/baseline sampling from fixed inputs.

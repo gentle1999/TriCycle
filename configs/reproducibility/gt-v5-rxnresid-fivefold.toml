@@ -1,0 +1,17 @@
+experiment_id = "gt-v5-rxnresid-fivefold"
+models = ["rxnresid"]
+
+[training_protocol]
+reference = "../sar-training-protocols.lock.json"
+
+[dataset]
+path = "../../artifacts/datasets/2026-10-23/23-19-08.248425+0800/gt-v5-random-fivefold-seed42/dataset.csv"
+sha256 = "df7bdc27a34cf481cf3fa0ccdc3b8bee38544f8515a5e06292582f078186ac62"
+expected_rows = 2968
+expected_groups = 1600
+
+[split]
+path = "../../artifacts/datasets/2026-10-23/23-19-08.248425+0800/gt-v5-random-fivefold-seed42/splits.csv"
+sha256 = "08f34d3964c3cc951c924422fa256cd95ca045f4486b1ac616c4404b83c9b292"
+seed = 42
+validation_fraction = 0.125

@@ -66,6 +66,5 @@ These skills correspond to capabilities registered in the application catalog. D
 | Skill | Purpose |
 | --- | --- |
 | [code-structure](code-structure/SKILL.md) | Directory responsibilities, dependencies, configuration ownership, and migration validation |
-| [commit-log](commit-log/SKILL.md) | English Conventional Commits messages and commit preparation |
 
 Capability requests and adapter policy use TOML. Native model inputs, replay state, and result files follow their owning modules' data contracts. Command output is not directly reusable as request configuration.

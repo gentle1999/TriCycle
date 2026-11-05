@@ -1,0 +1,17 @@
+strategy = "minot-regression-bald"
+revealed_csv = "@INPUT_ROOT@/revealed-@SEED2@.csv"
+pool_csv = "@INPUT_ROOT@/pool-@SEED2@.csv"
+substrates_csv = "@INPUT_ROOT@/substrates.csv"
+budget = 40
+seed = 42
+
+[model]
+ensemble_size = 10
+folds = 5
+member_workers = 10
+n_jobs = 1
+residual_floor = 1e-06
+trials = 100
+
+[acquisition]
+quadrature_order = 64
