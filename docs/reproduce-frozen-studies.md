@@ -106,3 +106,25 @@ Do not place completed trajectories, worker logs, snapshots, figure data, or
 their package inventory in Git. Retain them with the frozen inputs for a later
 Zenodo deposit; cite the repository commit and the deposit together when
 publishing the comparison.
+
+To build the final five-method result figure from completed records, use the
+verified four-baseline result package and the v3 campaign's five `records.sqlite`
+ledgers. The renderer checks the common GT evaluation, all 1,000 observed
+checkpoints, v3 evidence bindings, and the four published baseline curves. Its
+output is a portable result package with a standalone `plot.py`, checkpoint and
+curve tables, and PNG/SVG/PDF/TIFF figures:
+
+```bash
+uv run --project analysis --locked python -m analysis.sampling.v3_baseline_figure build \
+  --baseline-report /path/to/four-baseline-result-package \
+  --v3-run /path/to/v3-campaign/v3 \
+  --v3-comparison /path/to/final-comparison.json \
+  --out-dir /path/to/new-v3-four-baseline-package
+uv run --project analysis --locked python /path/to/new-v3-four-baseline-package/plot.py \
+  verify --package /path/to/new-v3-four-baseline-package
+```
+
+The figure compares complete methods: baselines use zero-shot RitS labels,
+whereas v3 uses DPA-finetuned labels and a different learner. It must not be
+described as an acquisition-only ablation. All curves stop at observed costs;
+the grouped-KB baseline retains its incomplete pool coverage.
