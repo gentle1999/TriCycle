@@ -13,6 +13,7 @@ command = ["bash", "run.sh"]
 # The target machine's Docker daemon pulls/runs this image; it must be compatible with the host driver.
 container_image = "tricycle/rits-training:torch2.12.0-cu130"
 container_gpus = "all"
+# Optional authorized CPU affinity, for example: container_cpuset_cpus = "0-15"
 container_workdir = "/workspace/job"
 
 connect_timeout = 10

@@ -24,6 +24,7 @@ _REMOTE_ROOT_PATTERN = re.compile(r"^/[A-Za-z0-9._/+@-]+$")
 _REMOTE_RELATIVE_PATTERN = re.compile(r"^[A-Za-z0-9._/-]+$")
 _IMAGE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$")
 _GPU_SELECTION_PATTERN = re.compile(r"^(?:all|[0-9]+(?:,[0-9]+)*)$")
+_CPUSET_PATTERN = re.compile(r"^[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*$")
 
 
 class RitsSshError(RuntimeError):
@@ -45,6 +46,7 @@ class RitsSshFinetuneRequest:
     command: tuple[str, ...] = ()
     container_image: str | None = None
     container_gpus: str = "all"
+    container_cpuset_cpus: str | None = None
     container_workdir: str = "/workspace/job"
     docker_context: str = "remote"
     user: str | None = None
@@ -85,6 +87,13 @@ class RitsSshFinetuneRequest:
             raise InvalidRequestError("container_image must be a Docker image reference")
         if not _GPU_SELECTION_PATTERN.fullmatch(self.container_gpus):
             raise InvalidRequestError("container_gpus must be 'all' or comma-separated GPU indexes")
+        if self.container_cpuset_cpus is not None:
+            if not _CPUSET_PATTERN.fullmatch(self.container_cpuset_cpus):
+                raise InvalidRequestError("container_cpuset_cpus must be CPU indexes or ranges")
+            for part in self.container_cpuset_cpus.split(","):
+                bounds = part.split("-")
+                if len(bounds) == 2 and int(bounds[0]) > int(bounds[1]):
+                    raise InvalidRequestError("container_cpuset_cpus ranges must increase")
         if (
             not self.container_workdir.startswith("/")
             or not _REMOTE_RELATIVE_PATTERN.fullmatch(self.container_workdir.lstrip("/"))
@@ -138,6 +147,7 @@ class RitsSshFinetuneRequest:
             "command": list(self.command),
             "container_image": self.container_image,
             "container_gpus": self.container_gpus,
+            "container_cpuset_cpus": self.container_cpuset_cpus,
             "container_workdir": self.container_workdir,
             "docker_context": self.docker_context,
             "user": self.user,
@@ -186,6 +196,10 @@ class RitsSshFinetuneRequest:
                 str(payload["container_image"]) if payload.get("container_image") else None
             ),
             container_gpus=str(payload.get("container_gpus", "all")),
+            container_cpuset_cpus=(
+                str(payload["container_cpuset_cpus"])
+                if payload.get("container_cpuset_cpus") is not None else None
+            ),
             container_workdir=str(payload.get("container_workdir", "/workspace/job")),
             docker_context=str(payload.get("docker_context", "remote")),
             user=(str(payload["user"]) if payload.get("user") else None),
@@ -462,6 +476,10 @@ class OpenSshRitsGateway:
             gpu_selection = f"device={request.container_gpus}"
         container_name = request.container_name(job_id)
         container_command = shlex.join(request.command)
+        cpu_options = (
+            ["--cpuset-cpus", request.container_cpuset_cpus]
+            if request.container_cpuset_cpus is not None else []
+        )
         container_id = self._docker(
             request,
             [
@@ -476,6 +494,7 @@ class OpenSshRitsGateway:
                 f"tricycle.job-id={job_id}",
                 "--gpus",
                 gpu_selection,
+                *cpu_options,
                 "--mount",
                 f"type=bind,source={remote_dir},target={request.container_workdir}",
                 "--workdir",
@@ -503,6 +522,7 @@ class OpenSshRitsGateway:
             "docker_server_version": docker_version,
             "container_image": request.container_image,
             "container_gpus": request.container_gpus,
+            "container_cpuset_cpus": request.container_cpuset_cpus,
             "remote_dir": remote_dir,
             "target": request.target,
         }

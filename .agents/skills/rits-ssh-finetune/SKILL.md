@@ -8,6 +8,7 @@ description: "Stage and execute a RitS fine-tuning bundle in a Docker container 
 Use `rits.ssh.finetune` when the user selects internal Docker/SSH execution. Local OpenSSH/scp uploads the bundle; the remote Docker daemon starts a GPU container. Training never runs on the bare SSH host. Mount the remote job directory at `/workspace/job` (or `container_workdir`). Docker's logging driver retains stdout/stderr for `rits.ssh.logs`. Use non-login `bash -c` to preserve image environment such as PATH; do not depend on login-shell initialization.
 
 All SSH lifecycle requests accept only fields declared by `RitsSshFinetuneRequest`; unknown fields are errors. Fine-tuning requires `host`, `remote_root`, `bundle_dir`, `command`, and `container_image`. `container_gpus` defaults to `"all"` and also accepts selections such as `"0"` or `"0,1"`.
+The optional `container_cpuset_cpus` accepts Docker CPU indexes/ranges such as `"0-15"` and is applied only when explicitly configured; its use changes the CPU execution policy and requires the user's authorization under `AGENTS.md`.
 
 Before any SSH/Docker side effect, the adapter rejects installed environments and
 package/tool caches in `bundle_dir`, including ZIP/tar members and renamed venvs

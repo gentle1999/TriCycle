@@ -53,6 +53,14 @@ class RitsSshTests(unittest.TestCase):
             RitsSshFinetuneRequest.from_mapping(
                 self._request(identity_file="~/.ssh/id_ed25519"), operation="submit"
             )
+        with self.assertRaisesRegex(InvalidRequestError, "container_cpuset_cpus"):
+            RitsSshFinetuneRequest.from_mapping(
+                self._request(container_cpuset_cpus="0-3;42"), operation="submit"
+            )
+        with self.assertRaisesRegex(InvalidRequestError, "ranges must increase"):
+            RitsSshFinetuneRequest.from_mapping(
+                self._request(container_cpuset_cpus="3-1"), operation="submit"
+            )
 
     def test_plan_and_dry_run_do_not_invoke_ssh_gateway(self) -> None:
         component = RitsSshPlugin()
@@ -129,7 +137,8 @@ class RitsSshTests(unittest.TestCase):
                 result = OpenSshRitsGateway().submit(request, "rits-run-2")
                 dual_request = RitsSshFinetuneRequest.from_mapping(
                     self._request(
-                        bundle_dir=str(bundle), job_id="rits-run-2-dual", container_gpus="0,1"
+                        bundle_dir=str(bundle), job_id="rits-run-2-dual",
+                        container_gpus="0,1", container_cpuset_cpus="0-31",
                     ),
                     operation="submit",
                 )
@@ -156,6 +165,7 @@ class RitsSshTests(unittest.TestCase):
             args for args in calls if args[:4] == ["docker", "--context", "remote", "run"]
         ][-1]
         self.assertEqual(dual_docker_run[dual_docker_run.index("--gpus") + 1], '"device=0,1"')
+        self.assertEqual(dual_docker_run[dual_docker_run.index("--cpuset-cpus") + 1], "0-31")
 
     def test_existing_context_for_another_host_is_not_overwritten(self) -> None:
         request = RitsSshFinetuneRequest.from_mapping(

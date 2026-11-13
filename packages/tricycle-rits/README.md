@@ -88,6 +88,8 @@ Live execution requires explicit `--live`, valid input artifacts/checkpoints, an
 ## Internal-network Docker/SSH fine-tuning
 
 All SSH lifecycle requests accept only fields declared by `RitsSshFinetuneRequest`; unknown fields fail planning.
+The optional `container_cpuset_cpus` field passes a Docker CPU index/range selection
+such as `0-15` through `--cpuset-cpus`; omitting it leaves the host CPU set unchanged.
 
 `OpenSshRitsGateway` registers an SSH-backed Docker endpoint through `docker context create remote --docker host=ssh://...` and transfers files using OpenSSH/scp. `docker --context remote info/run/inspect/logs/stop` manages remote container lifecycle. Training uses `docker run --gpus ...` to execute the command in the requested image. The remote GPU host needs a Docker daemon and NVIDIA Container Toolkit, and the SSH user needs Docker socket access. The image must support the host NVIDIA driver and provide compatible PyTorch, CUDA, Python, and RitS dependencies.
 
