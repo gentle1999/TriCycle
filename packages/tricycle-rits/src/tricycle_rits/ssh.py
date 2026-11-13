@@ -452,11 +452,14 @@ class OpenSshRitsGateway:
             operation="upload training bundle over scp",
         )
 
-        gpu_selection = (
-            "all"
-            if request.container_gpus == "all"
-            else f"device={request.container_gpus}"
-        )
+        if request.container_gpus == "all":
+            gpu_selection = "all"
+        elif "," in request.container_gpus:
+            # Docker's GPU parser needs literal quotes around a comma-separated
+            # device value, even when subprocess passes it as one argument.
+            gpu_selection = f'"device={request.container_gpus}"'
+        else:
+            gpu_selection = f"device={request.container_gpus}"
         container_name = request.container_name(job_id)
         container_command = shlex.join(request.command)
         container_id = self._docker(

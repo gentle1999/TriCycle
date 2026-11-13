@@ -127,6 +127,13 @@ class RitsSshTests(unittest.TestCase):
 
             with patch("tricycle_rits.ssh.subprocess.run", side_effect=successful_command) as run:
                 result = OpenSshRitsGateway().submit(request, "rits-run-2")
+                dual_request = RitsSshFinetuneRequest.from_mapping(
+                    self._request(
+                        bundle_dir=str(bundle), job_id="rits-run-2-dual", container_gpus="0,1"
+                    ),
+                    operation="submit",
+                )
+                OpenSshRitsGateway().submit(dual_request, "rits-run-2-dual")
 
         self.assertEqual(result["state"], "running")
         self.assertEqual(result["container_id"], "container-123")
@@ -145,6 +152,10 @@ class RitsSshTests(unittest.TestCase):
         self.assertIn("registry.internal/rits:pt212-cu130", docker_run)
         image_index = docker_run.index("registry.internal/rits:pt212-cu130")
         self.assertEqual(docker_run[image_index + 1 : image_index + 3], ["/bin/bash", "-c"])
+        dual_docker_run = [
+            args for args in calls if args[:4] == ["docker", "--context", "remote", "run"]
+        ][-1]
+        self.assertEqual(dual_docker_run[dual_docker_run.index("--gpus") + 1], '"device=0,1"')
 
     def test_existing_context_for_another_host_is_not_overwritten(self) -> None:
         request = RitsSshFinetuneRequest.from_mapping(
