@@ -105,7 +105,7 @@ The minimum `RitsDatasetExportRequest` field contract includes:
 - The corresponding `ts_structure`, materialized as XYZ by default.
 - Database project ID, fixed reaction SMARTS, exported row count, and provenance.
 
-Through `compose_query`, the MCP adapter calls the database's `MappedReactionQueryService.list_mapped_reactions` with the fixed reaction-SMARTS filter. It then calls `export_mapped_reaction_transition_state_geometries` in bounded pages using the `after_binding_id` cursor. This tool returns mapped-SMILES keys, verified geometries, and per-atom map numbers. The adapter sorts coordinates by map number and materializes XYZ files page by page. A successful receipt records `RITS_EXPORT_API_CONTRACT`, filtering and geometry MCP tool provenance, page count, and exported row count.
+Through `compose_query`, the MCP adapter calls the database's `MappedReactionQueryService.list_mapped_reactions` with the fixed reaction-SMARTS filter. It then calls `export_mapped_reaction_transition_state_geometries` in bounded pages using the `after_binding_id` cursor. This tool returns mapped-SMILES keys, verified geometries, and per-atom map numbers. The adapter requests `include_calculations=false` to omit unrelated scientific arrays without omitting geometry bindings, and supports geometry schemas v1 through v3. The adapter sorts coordinates by map number and materializes XYZ files page by page. A successful receipt records `RITS_EXPORT_API_CONTRACT`, filtering and geometry MCP tool provenance, page count, and exported row count.
 
 ### RxnResid
 

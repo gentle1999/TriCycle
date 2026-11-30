@@ -262,7 +262,7 @@ class _McpHandler(BaseHTTPRequestHandler):
                 "project_id": arguments["project_id"],
                 "records": [
                     {
-                        "schema": "mapped-reaction-ts-geometry-v2",
+                        "schema": "mapped-reaction-ts-geometry-v3",
                         "key": "[C:1][O:2]>>[C:1][O:2]",
                         "value": {
                             "geometry": {
@@ -288,6 +288,7 @@ class _McpHandler(BaseHTTPRequestHandler):
                                 ],
                             },
                             "rdkit_mol": {"format": "molblock", "value": "molblock"},
+                            "calculations": [{"forces": [[1.0, 2.0, 3.0]]}],
                         },
                     }
                 ],
@@ -637,6 +638,7 @@ class McpReactionDatabaseAdapterTests(unittest.TestCase):
         ]
         self.assertEqual(len(geometry_calls), 2)
         self.assertEqual(geometry_calls[0]["arguments"]["limit"], 64)
+        self.assertIs(geometry_calls[0]["arguments"]["include_calculations"], False)
         self.assertIsNone(geometry_calls[0]["arguments"]["after_binding_id"])
         self.assertEqual(geometry_calls[1]["arguments"]["after_binding_id"], "binding-ts")
 

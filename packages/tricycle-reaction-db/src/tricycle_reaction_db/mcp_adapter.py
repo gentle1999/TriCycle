@@ -1217,6 +1217,7 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
                     "page_count": geometry_page_count,
                     "record_count": geometry_record_count,
                     "matched_record_count": row_count,
+                    "include_calculations": False,
                 },
             ),
         )
@@ -1829,6 +1830,7 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
                     "project_id": project_id,
                     "after_binding_id": after_binding_id,
                     "limit": _RITS_MCP_GEOMETRY_PAGE_SIZE,
+                    "include_calculations": False,
                 },
             )
             returned_project_id = str(page.get("project_id", "")).strip()
@@ -1886,6 +1888,7 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
         if record.get("schema") not in {
             "mapped-reaction-ts-geometry-v1",
             "mapped-reaction-ts-geometry-v2",
+            "mapped-reaction-ts-geometry-v3",
         }:
             raise ReactionDatabaseMcpError(
                 "mapped-reaction geometry MCP record has an unsupported schema",
