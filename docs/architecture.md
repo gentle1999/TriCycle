@@ -42,7 +42,7 @@ Gateways own platform communication retries; environment engines own model-depen
 
 A typical exploration connects ReactionOpt candidate generation, sampling, Bohr computation, database import/export, and model updates. Each step has independent inputs and results; completion of one step does not establish acceptance of the next.
 
-ReactionOpt profile generation has three independent branches: reactant conformers, product conformers, and reaction-level RitS transition states. They meet only in the final profile. SAR combines shared environments and runners through the current catalog and stages validated code, data, and assets. Maintain only the current implementation; never load execution source from historical runs. See [ReactionOpt](../packages/tricycle-reactionopt/README.md) and [SAR](../packages/tricycle-sar/README.md).
+Default RitS ReactionOpt profile generation has three independent branches: reactant conformers, product conformers, and reaction-level RitS transition states. They meet only in the final profile. Explicit `product-backward` mode instead executes the migrated `tricycle-reactionopt.product_geometry` algorithms locally to produce paired R/TS/P guesses; it is never a failure fallback. SAR combines shared environments and runners through the current catalog and stages validated code, data, and assets. Maintain only the current implementation; never load execution source from historical runs. See [ReactionOpt](../packages/tricycle-reactionopt/README.md) and [SAR](../packages/tricycle-sar/README.md).
 
 ## Configuration, documentation, and artifacts
 

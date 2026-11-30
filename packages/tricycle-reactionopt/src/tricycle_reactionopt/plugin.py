@@ -255,12 +255,37 @@ class ReactionOptPlugin(PluginBase):
         request: ReactionProfileRequest,
         context: ExecutionContext,
     ) -> TaskPlan:
-        """Plan independent reactant, product, and reaction-level RitS branches."""
+        """Plan the explicitly selected TS method without executing chemistry."""
 
         from .reaction_profile import Reaction
         from .rits import RitsInferenceConfig
 
-        reaction = Reaction.from_rxn_smiles(request.reaction_smiles)
+        reaction = Reaction.from_rxn_smiles(
+            request.reaction_smiles,
+            preserve_kekule=request.ts_method == "product-backward",
+        )
+        if request.ts_method == "product-backward":
+            from .product_backward import ProductBackwardConfig
+            from .product_geometry.bindings import implementation_binding
+
+            if request.output_dir is None:
+                raise InvalidRequestError("product-backward requires output_dir to retain execution evidence")
+            config = ProductBackwardConfig.from_mapping(request.product_backward)
+            return TaskPlan(
+                task_id=f"{context.run_id}/reactionopt/profile/{request.reaction_id}",
+                plugin_id=self.manifest.plugin_id,
+                operation="profile",
+                parameters={
+                    "request": request.to_dict(), "reaction": reaction.to_dict(),
+                    "product_backward": config.parameters(), "implementation": implementation_binding(),
+                },
+                metadata={
+                    "schema_version": "tricycle.reactionopt/profile-v1",
+                    "ts_sampling": "product-backward", "rits_job_count": 0,
+                    "reactant_product_conformer_sampling": "independent-cached-precursors; product-derived-TS",
+                    "dry_run": context.dry_run,
+                },
+            )
         rits = RitsInferenceConfig.from_mapping(request.rits)
         rits_jobs = reaction.plan_rits_jobs(
             rits=rits,
@@ -291,11 +316,12 @@ class ReactionOptPlugin(PluginBase):
         sampler: Any,
         context: ExecutionContext,
     ) -> TaskResult:
-        """Build a profile through an injected RitS sampler.
+        """Build a profile using explicit RitS or product-backward generation.
 
         ``sampler`` is deliberately supplied by the application.  It may run
         the configured RitS fork entrypoint locally or submit/poll a Bohr task; this
         component never discovers credentials or chooses a transport itself.
+        Product-backward uses its local geometry pipeline and needs no sampler.
         """
 
         plan = self.plan_profile(request, context)
@@ -305,14 +331,24 @@ class ReactionOptPlugin(PluginBase):
         from .reaction_profile import Reaction
         from .rits import RitsInferenceConfig
 
-        reaction = Reaction.from_rxn_smiles(request.reaction_smiles)
-        rits = RitsInferenceConfig.from_mapping(request.rits)
-        profile = reaction.build_profile(
-            sampler,
-            sampling=request.sampling,
-            rits=rits,
+        reaction = Reaction.from_rxn_smiles(
+            request.reaction_smiles,
+            preserve_kekule=request.ts_method == "product-backward",
         )
         output_dir = _profile_output_dir(request.output_dir, context)
+        if request.ts_method == "product-backward":
+            from .product_backward import ProductBackwardConfig, build_product_backward_profile
+
+            assert output_dir is not None
+            profile = build_product_backward_profile(
+                reaction, ProductBackwardConfig.from_mapping(request.product_backward),
+                output_dir / "product-backward",
+            )
+        else:
+            profile = reaction.build_profile(
+                sampler, sampling=request.sampling,
+                rits=RitsInferenceConfig.from_mapping(request.rits),
+            )
         written: tuple[Path, ...] = ()
         if output_dir is not None:
             written = profile.save(output_dir, file_format="both")
@@ -331,10 +367,7 @@ class ReactionOptPlugin(PluginBase):
             plugin_id=self.manifest.plugin_id,
             status=TaskStatus.SUCCEEDED,
             outputs=outputs,
-            message=(
-                "mapped reaction profile built from independent reactant, product, and "
-                "RitS branches with the TS generation/clustering/g-xTB pipeline"
-            ),
+            message=f"mapped reaction profile built with {request.ts_method}",
             metadata={
                 **profile.to_dict(),
                 "written_files": [str(path) for path in written],

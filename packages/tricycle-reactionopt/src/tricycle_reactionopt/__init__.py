@@ -10,6 +10,7 @@ from .models import (
     ReactionProfileRequest,
 )
 from .plugin import ReactionOptPlugin
+from .product_backward import ProductBackwardConfig, build_product_backward_profile
 from .screening import SubstrateScreeningRequest
 from .screening_rules import ScreeningRules
 
@@ -85,6 +86,8 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "ProductBackwardConfig",
+    "build_product_backward_profile",
     "ScreeningRules",
     "SubstrateScreeningRequest",
     "ConformerSamplingConfig",

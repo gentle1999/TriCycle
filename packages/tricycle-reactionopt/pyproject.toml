@@ -11,6 +11,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+product-backward = [
+    "ase>=3.28.0",
+    "gfnff>=0.1.1; python_version < '3.14'",
+    "joblib>=1.5.3",
+]
 clustering = ["scikit-learn>=1.7,<2", "scipy>=1.17,<2"]
 gfnff = [
     "ase>=3.28.0",

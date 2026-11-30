@@ -294,7 +294,7 @@ class ConformerSamplingConfig:
 
 @dataclass(frozen=True, slots=True)
 class ReactionProfileRequest:
-    """Request for the three-branch mapped-reaction profile workflow.
+    """Request for explicit RitS or local product-backward profile generation.
 
     ``reaction_smiles`` is the only required user input.  The profile boundary
     requires every atom to carry a unique positive map number and every
@@ -312,6 +312,8 @@ class ReactionProfileRequest:
     rits: Mapping[str, Any] = field(default_factory=dict)
     output_dir: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    ts_method: str = "rits"
+    product_backward: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         reaction_smiles = self.reaction_smiles.strip()
@@ -325,6 +327,18 @@ class ReactionProfileRequest:
             reaction_id = f"reaction-{digest}"
         object.__setattr__(self, "reaction_id", str(reaction_id).strip())
 
+        from .product_backward import ProductBackwardConfig
+
+        if self.ts_method not in {"rits", "product-backward"}:
+            raise InvalidRequestError("ts_method must be rits or product-backward")
+        backward = ProductBackwardConfig.from_mapping(self.product_backward)
+        if self.ts_method == "rits" and self.product_backward:
+            raise InvalidRequestError("product_backward requires ts_method = product-backward")
+        if self.ts_method == "product-backward":
+            if self.rits:
+                raise InvalidRequestError("rits settings cannot be used with product-backward")
+            object.__setattr__(self, "product_backward", backward.to_dict())
+
         if not isinstance(self.rits, Mapping):
             raise InvalidRequestError("rits must be a table")
         if not isinstance(self.sampling, ConformerSamplingConfig):
@@ -335,6 +349,8 @@ class ReactionProfileRequest:
                 "sampling",
                 ConformerSamplingConfig.from_mapping(self.sampling),
             )
+        if self.ts_method == "product-backward" and self.sampling != ConformerSamplingConfig():
+            raise InvalidRequestError("product-backward uses product_backward settings, not sampling")
         if self.output_dir is not None and not str(self.output_dir).strip():
             raise InvalidRequestError("output_dir must not be empty when provided")
         if not isinstance(self.metadata, Mapping):
@@ -351,6 +367,8 @@ class ReactionProfileRequest:
             "rits",
             "output_dir",
             "metadata",
+            "ts_method",
+            "product_backward",
         }
         unknown = sorted(set(payload) - allowed)
         if unknown:
@@ -380,6 +398,8 @@ class ReactionProfileRequest:
             ),
             sampling=sampling,
             rits=rits_value,
+            ts_method=str(payload.get("ts_method", "rits")),
+            product_backward=payload.get("product_backward", {}),
             output_dir=(
                 str(payload.get("output_dir", None))
                 if payload.get("output_dir", None) is not None
@@ -394,6 +414,8 @@ class ReactionProfileRequest:
             "reaction_smiles": self.reaction_smiles,
             "sampling": self.sampling.to_dict(),
             "rits": dict(self.rits),
+            "ts_method": self.ts_method,
+            "product_backward": dict(self.product_backward),
             "output_dir": self.output_dir,
             "metadata": dict(self.metadata),
         }

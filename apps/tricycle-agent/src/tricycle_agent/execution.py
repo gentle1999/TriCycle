@@ -203,7 +203,8 @@ class CapabilityDispatcher:
             reaction_profile_request = ReactionProfileRequest.from_mapping(request)
             if context.dry_run:
                 return component.execute(planned, context)
-            if self.reactionopt_profile_adapter is None:
+            if (reaction_profile_request.ts_method == "rits"
+                    and self.reactionopt_profile_adapter is None):
                 raise IntegrationNotConfiguredError(
                     "reactionopt.profile requires an injected RitS TS pipeline sampler"
                 )

@@ -70,13 +70,24 @@ def _split_reaction_smiles(reaction_smiles: str) -> tuple[str, str]:
     return reactants.strip(), products.strip()
 
 
-def _parse_side(smiles: str, side: str) -> Any:
+def _parse_side(smiles: str, side: str, *, preserve_kekule: bool = False) -> Any:
     Chem = _chem()
     params = Chem.SmilesParserParams()
     params.removeHs = False
+    params.sanitize = not preserve_kekule
     molecule = Chem.MolFromSmiles(smiles, params)
     if molecule is None:
         raise InvalidRequestError(f"could not parse mapped {side} SMILES")
+    if preserve_kekule:
+        try:
+            Chem.SanitizeMol(
+                molecule,
+                sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL
+                ^ Chem.SanitizeFlags.SANITIZE_SETAROMATICITY,
+            )
+            Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
+        except Exception as exc:
+            raise InvalidRequestError(f"could not sanitize mapped {side} SMILES: {exc}") from exc
     return molecule
 
 
@@ -243,7 +254,7 @@ class TransitionStateConformerSet:
 
 @dataclass(frozen=True, slots=True)
 class ReactionProfile:
-    """Complete mapped reaction profile produced by three independent branches."""
+    """Mapped R/TS/P collections; metadata distinguishes independent and paired modes."""
 
     reaction: Reaction
     reactant_conformers: Any
@@ -315,6 +326,8 @@ class ReactionProfile:
             ("reactants", self.reactant_conformers),
             ("products", self.product_conformers),
         ):
+            if molecule.GetNumConformers() == 0:
+                continue
             for output_format in formats:
                 destination = root / f"{label}.{output_format}"
                 _write_structure(molecule, destination, output_format)
@@ -374,19 +387,28 @@ class Reaction:
         self._validate_atom_mapping()
         self.transition_state_conformer_set: TransitionStateConformerSet | None = None
         self._path_context: ReactionPathContext | None = None
+        self._preserve_kekule = False
 
     @classmethod
-    def from_rxn_smiles(cls, reaction_smiles: str) -> Reaction:
+    def from_rxn_smiles(
+        cls, reaction_smiles: str, *, preserve_kekule: bool = False
+    ) -> Reaction:
         reactant_smiles, product_smiles = _split_reaction_smiles(reaction_smiles)
-        reactant_molecule = _parse_side(reactant_smiles, "reactant")
-        product_molecule = _parse_side(product_smiles, "product")
-        return cls(
+        reactant_molecule = _parse_side(
+            reactant_smiles, "reactant", preserve_kekule=preserve_kekule
+        )
+        product_molecule = _parse_side(
+            product_smiles, "product", preserve_kekule=preserve_kekule
+        )
+        reaction = cls(
             reaction_smiles,
             _side_fragments(reactant_molecule),
             _side_fragments(product_molecule),
             reactant_mapped_molecule=reactant_molecule,
             product_mapped_molecule=product_molecule,
         )
+        reaction._preserve_kekule = preserve_kekule
+        return reaction
 
     @classmethod
     def from_reactants_products(
