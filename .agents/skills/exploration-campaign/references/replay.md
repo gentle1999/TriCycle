@@ -67,6 +67,15 @@ Dry-run does not connect. Live startup needs `--live --allow-submit` within prep
 
 Each seed runs an independent decision process without a shared serial model-execution lock. Read model/reasoning from `decision_agent` and timeout from `agent_timeout_seconds`. Format, task-hash, formula, numerical, process, and timeout failures preserve rejected-attempts and feed concrete errors back to the model. `max_decision_attempts` bounds retries; exhaustion blocks only that seed. Accept formulas only after full-pool prevalidation, without changing completed selections. Uncertain submission still requires receipt reconciliation.
 
+For a new replay run that should bill the OpenAI API account rather than the
+ChatGPT/Codex plan, set `[decision_agent] auth_mode = "api_key"` and provide
+`TRICYCLE_DECISION_AGENT_API_KEY` to the live supervisor. The controller passes
+it as `CODEX_API_KEY` only to decision/review children; no key is written to
+run records or configuration. An unset key stops the call without falling back
+to ChatGPT authentication. The omitted/default `inherit` mode retains existing
+CLI authentication. Preserve frozen run configurations and prepare a new run
+when changing this binding.
+
 Replay Bohr `max_reschedule_times` defaults to 2 and accepts nonnegative integers in `[bohr]`. The adapter passes CLI `--max_reschedule_times`, and each `job-spec.json` records it. Node reclamation/physical-host failures may trigger up to two whole-round platform reruns; this does not imply mid-round checkpoint resume. Submission API retries remain disabled (`submit_retry_mode = none`), and existing jobs are unchanged. Adapter defaults are authoritative; configuration affects future submissions only.
 
 Validation failures enter automatic agent repair with the exact error, last accepted round formula, and separately labeled rejected proposal. The agent makes the minimal necessary correction; the controller revalidates and continues automatically. `retain` refers only to the accepted previous round, never a failed proposal. After exhaustion, user-authorized repairs use the package README's `decision-controller-amendment.json` and task-bound `recovery-authorization.json` contracts. Preserve original hashes and rejection counters, allow only the explicitly bounded additional attempts, and disclose the intervention in comparisons. Do not use the storage-compatibility receipt for decision-protocol changes.
@@ -75,7 +84,7 @@ Validation failures enter automatic agent repair with the exact error, last acce
 
 Controllers generate `decision-brief.json` and `response-schema.json`; agents review supplied evidence and return formulas/analysis. See [replay decision materials and response](../../agent-authored-acquisition/SKILL.md#replay-decision-materials-and-response) for fields, task bindings, and invocation boundaries. Supervisors check complete raw evidence, response bindings, and full-pool validation before advancing, preserving accepted decisions/selections. Unknown `decision_protocol` fields or contradictory objectives are rejected; recovery must not silently disable feedback/review.
 
-Report model 401/invalid API key/expired token failures as authentication issues, not formula-correction retries. Before recovery compare failed-call startup with local login refresh time. Preserve failures and resume only unfinished selection decisions; do not retrain completed rounds or resubmit existing jobs.
+Report model 401/invalid API key/expired token failures as authentication issues, not formula-correction retries. For inherited authentication, compare failed-call startup with local login refresh time; for API-key mode, verify the configured key's availability and validity. Preserve failures and resume only unfinished selection decisions; do not retrain completed rounds or resubmit existing jobs.
 
 Independent `tools.balance_alert` provides balance warnings without consuming model quota or changing experiment budgets. Enable only after configuring a real balance adapter, threshold, and SMTP recipients; see [balance alerts](../../../../docs/balance-alert.md). Authentication failure and exhausted balance are distinct; 401 alone does not prove low balance.
 

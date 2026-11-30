@@ -11,7 +11,8 @@ from typing import Any
 from tricycle_core import record_io as rio
 
 
-def launch_record(argv: list[str], prompt: str, schema: bytes, task_sha256: str) -> dict[str, Any]:
+def launch_record(argv: list[str], prompt: str, schema: bytes, task_sha256: str,
+                  *, auth_mode: str = "inherit") -> dict[str, Any]:
     """Record explicit settings and config fingerprints without reading credentials.
 
     Candidate config files are not proof of the runtime's effective configuration.
@@ -49,6 +50,7 @@ def launch_record(argv: list[str], prompt: str, schema: bytes, task_sha256: str)
             fingerprints.append({"path": str(path), "sha256": hashlib.sha256(data).hexdigest()})
     return {
         "schema": "tricycle.decision-agent-launch/v1",
+        "auth_mode": auth_mode,
         "task_sha256": task_sha256,
         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "response_schema_sha256": hashlib.sha256(schema).hexdigest(),

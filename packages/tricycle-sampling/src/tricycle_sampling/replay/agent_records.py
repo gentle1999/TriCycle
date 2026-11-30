@@ -19,7 +19,9 @@ from .decision import DecisionOutputError, DecisionTimeoutError
 from .runtime_records import work_directory
 
 
-def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeout: int, task_sha256: str) -> None:
+def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeout: int,
+           task_sha256: str, environment: dict[str, str] | None = None,
+           auth_mode: str = "inherit") -> None:
     """Only schema/output handoff files are expanded; logs go straight to SQLite.
 
     If the controller is killed, intent, process identity and all committed log
@@ -40,12 +42,13 @@ def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeou
     if rio.exists(marker):
         raise ValueError("Agent invocation is already inflight; reconcile before retry")
     rio.write_json(directory / f"{prefix}agent-launch.json",
-                   launch_record(command, prompt, schema.read_bytes(), task_sha256))
+                   launch_record(command, prompt, schema.read_bytes(), task_sha256,
+                                 auth_mode=auth_mode))
     rio.write_json(marker, {"argv": command, "task_sha256": task_sha256,
                            "started_at": time.time(), "work_directory": str(workspace)})
     started = time.monotonic()
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, start_new_session=True)
+                               stderr=subprocess.PIPE, env=environment, start_new_session=True)
     rio.write_json(directory / f"{prefix}agent-process.json", {"pid": process.pid, "argv": command})
     errors: list[BaseException] = []
 
@@ -117,7 +120,9 @@ def invoke(directory: Path, prefix: str, argv: list[str], prompt: str, *, timeou
                         for name in ("agent.log", "agent-events.jsonl")
                         if rio.exists(directory / (prefix + name))).lower()
         if any(text in log for text in ("401 unauthorized", "incorrect api key", "token has expired", "refresh token has expired")):
-            raise RuntimeError("decision authentication failed (401); refresh Codex login before resuming; this is not a formula error")
+            remedy = ("check TRICYCLE_DECISION_AGENT_API_KEY before resuming"
+                      if auth_mode == "api_key" else "refresh Codex login before resuming")
+            raise RuntimeError(f"decision authentication failed (401); {remedy}; this is not a formula error")
         if any(text in log for text in ("timed out", "deadline exceeded", "upstream_timeout")):
             raise DecisionTimeoutError("agent transport timed out", review_pass=bool(prefix))
         raise DecisionOutputError(f"agent failed ({process.returncode}); inspect {directory / (prefix + 'agent.log')}")

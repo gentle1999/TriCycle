@@ -1003,6 +1003,8 @@ def _run_agent_once(task: Path, config: dict[str, Any], *, review_pass: bool = F
         "prompt_characters": len(prompt),
     })
     decision_agent = config.get("decision_agent", {})
+    from .agent_auth import child_environment
+    auth_mode, agent_environment = child_environment(decision_agent)
     model = str(decision_agent.get("model", "gpt-6-luna"))
     reasoning_effort = str(decision_agent.get("reasoning_effort", "max"))
     argv = [
@@ -1027,18 +1029,21 @@ def _run_agent_once(task: Path, config: dict[str, Any], *, review_pass: bool = F
     if rio.location(directory):
         from .agent_records import invoke
         invoke(directory, prefix, argv, prompt,
-               timeout=min(600, int(config.get("agent_timeout_seconds", 600))), task_sha256=digest(task))
+               timeout=min(600, int(config.get("agent_timeout_seconds", 600))),
+               task_sha256=digest(task), environment=agent_environment, auth_mode=auth_mode)
     else:
         from .agent_observability import launch_record, summarize_events
 
         save(directory / f"{prefix}agent-launch.json", launch_record(
-            argv, prompt, rio.read_bytes(directory / f"{prefix}response-schema.json"), digest(task)))
+            argv, prompt, rio.read_bytes(directory / f"{prefix}response-schema.json"), digest(task),
+            auth_mode=auth_mode))
         invocation_started = time.monotonic()
         with (rio.open(directory / f"{prefix}agent.log", "ab") as log,
               rio.open(directory / f"{prefix}agent-events.jsonl", "ab") as events):
             save(marker, {"argv": argv, "task_sha256": digest(task), "started_at": time.time()})
             process = subprocess.Popen(
-                argv, stdin=subprocess.PIPE, stdout=events, stderr=log, start_new_session=True
+                argv, stdin=subprocess.PIPE, stdout=events, stderr=log,
+                env=agent_environment, start_new_session=True
             )
             save(directory / f"{prefix}agent-process.json", {"pid": process.pid, "argv": argv})
             try:
@@ -1066,7 +1071,9 @@ def _run_agent_once(task: Path, config: dict[str, Any], *, review_pass: bool = F
                 failure_log = (rio.read_text(directory / f"{prefix}agent.log", errors="replace")
                                + rio.read_text(directory / f"{prefix}agent-events.jsonl", errors="replace")).lower()
                 if any(message in failure_log for message in ("401 unauthorized", "incorrect api key", "token has expired", "refresh token has expired")):
-                    raise RuntimeError("decision authentication failed (401); refresh Codex login before resuming; this is not a formula error")
+                    remedy = ("check TRICYCLE_DECISION_AGENT_API_KEY before resuming"
+                              if auth_mode == "api_key" else "refresh Codex login before resuming")
+                    raise RuntimeError(f"decision authentication failed (401); {remedy}; this is not a formula error")
                 if any(message in failure_log for message in ('timed out', 'deadline exceeded', 'upstream_timeout')):
                     raise DecisionTimeoutError('agent transport timed out', review_pass=review_pass)
                 raise DecisionOutputError(
