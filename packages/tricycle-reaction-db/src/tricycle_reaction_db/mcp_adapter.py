@@ -622,6 +622,7 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
                 "reaction database imports require project.organization_id or "
                 "TRICYCLE_REACTION_DB_ORGANIZATION_ID"
             )
+        self._require_rest_token()
         upload_files, archive_sha256 = self._build_upload_files(manifest)
         self._transport.ensure_tool("create_project")
         idempotency_key = request.resolved_idempotency_key(manifest)

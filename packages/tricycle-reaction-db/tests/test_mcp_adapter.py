@@ -429,6 +429,7 @@ class McpReactionDatabaseAdapterTests(unittest.TestCase):
         )
 
     def _adapter(self, **kwargs: Any) -> McpReactionDatabaseAdapter:
+        kwargs.setdefault("rest_token", "test-rest-token")
         return McpReactionDatabaseAdapter(
             ReactionDatabaseMcpConfig(
                 self.base_url,
@@ -584,6 +585,22 @@ class McpReactionDatabaseAdapterTests(unittest.TestCase):
                 McpReactionDatabaseAdapter(
                     ReactionDatabaseMcpConfig(self.base_url, "test-token")
                 ).ingest_calculation_logs(request, manifest)
+            self.assertEqual(self.state.requests, [])
+
+    def test_import_requires_rest_token_before_creating_project(self) -> None:
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            logs = root / "downloads"
+            logs.mkdir()
+            (logs / "one.log").write_text("Gaussian\n", encoding="utf-8")
+            request = self._request(root)
+            adapter = McpReactionDatabaseAdapter(
+                ReactionDatabaseMcpConfig(
+                    self.base_url, "test-token", organization_id="organization-001"
+                )
+            )
+            with self.assertRaisesRegex(IntegrationNotConfiguredError, "REST_TOKEN"):
+                adapter.ingest_calculation_logs(request, request.resolve_batch())
             self.assertEqual(self.state.requests, [])
 
     def test_rate_limit_retry_after_uses_header_or_json_detail(self) -> None:

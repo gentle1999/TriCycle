@@ -77,10 +77,10 @@ Common application operation names are `reaction-db.ingest`, `reaction-db.batch-
 `ReactionBatchImportRequest` enforces one new internal database project and one batch per request:
 
 - Describe the project with a lowercase slug and name; an existing `project_id` is not allowed.
-- The batch root must exist. By default, select only `*.log` recursively under `downloads/`.
+- The batch root must exist. By default, select only `*.log` recursively under `downloads/`. Set `batch.file_suffixes = [".log", ".orcaout"]` for Gaussian and ORCA substrate batches. Scheduler `*.out` files are excluded.
 - Reject symlinks, escaping paths, nonregular files, and empty batches.
 - Record log count, total bytes, and manifest digest in the plan.
-- Preserve Bohr job group ID, Bohr project ID, workflow, and initial-guess provenance for Bohr sources.
+- Preserve Bohr job group ID, Bohr project ID, workflow, and initial-guess provenance for Bohr sources. For a mixed historical substrate batch, keep each source platform and run path in the staged relative path and record the selection manifest in batch metadata.
 - If no explicit idempotency key is supplied, derive one deterministically from the project, batch, and manifest digest.
 
 This prevents accidental upload of Gaussian inputs, worker outputs, or sibling-directory files during batch import.

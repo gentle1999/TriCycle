@@ -117,17 +117,18 @@ class ReactionDatabaseProjectSpec:
 
 @dataclass(frozen=True, slots=True)
 class CalculationLogBatchSpec:
-    """A Bohr batch directory and the exact log-only input boundary.
+    """A calculation batch directory and its exact output-file boundary.
 
-    ``logs_dir`` is relative to ``root`` and every ``*.log`` below it is
-    selected recursively.  This makes the request incapable of accidentally
-    uploading Gaussian inputs, JSON metadata, worker ``.out`` files, or
-    arbitrary files from a sibling batch.
+    ``logs_dir`` is relative to ``root``. Selected calculation-output suffixes
+    are explicit; the default selects Gaussian ``*.log`` files. Substrate
+    imports may also include ORCA ``*.orcaout`` files. Worker ``.out`` files,
+    inputs, and metadata are never selected.
     """
 
     batch_id: str
     root: Path
     logs_dir: Path = Path("downloads")
+    file_suffixes: tuple[str, ...] = (".log",)
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -137,6 +138,14 @@ class CalculationLogBatchSpec:
         if not isinstance(self.logs_dir, Path):
             object.__setattr__(self, "logs_dir", Path(str(self.logs_dir)))
         _validate_relative_directory(self.logs_dir, "batch.logs_dir")
+        suffixes = self.file_suffixes
+        if not isinstance(suffixes, (tuple, list)) or not suffixes:
+            raise InvalidRequestError("batch.file_suffixes must be a nonempty list")
+        if any(not isinstance(suffix, str) or suffix not in {".log", ".orcaout"} for suffix in suffixes):
+            raise InvalidRequestError("batch.file_suffixes supports only .log and .orcaout")
+        if len(set(suffixes)) != len(suffixes):
+            raise InvalidRequestError("batch.file_suffixes must not contain duplicates")
+        object.__setattr__(self, "file_suffixes", tuple(suffixes))
         object.__setattr__(self, "metadata", dict(_mapping(self.metadata, "batch.metadata")))
 
     @classmethod
@@ -146,6 +155,7 @@ class CalculationLogBatchSpec:
             batch_id=str(payload.get("batch_id", "")),
             root=_required_path(payload.get("root", ""), "batch.root"),
             logs_dir=Path(str(payload.get("logs_dir", "downloads"))),
+            file_suffixes=payload.get("file_suffixes", [".log"]),
             metadata=dict(_mapping(payload.get("metadata", {}), "batch.metadata")),
         )
 
@@ -167,7 +177,11 @@ class CalculationLogBatchSpec:
             raise InvalidRequestError(f"batch logs directory does not exist: {source_dir}")
 
         candidates = sorted(
-            source_dir.rglob("*.log"),
+            (
+                path
+                for suffix in self.file_suffixes
+                for path in source_dir.rglob(f"*{suffix}")
+            ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
         if not candidates:
@@ -203,6 +217,7 @@ class CalculationLogBatchSpec:
             "batch_id": self.batch_id,
             "root": str(self.root),
             "logs_dir": self.logs_dir.as_posix(),
+            "file_suffixes": list(self.file_suffixes),
             "metadata": dict(self.metadata),
         }
 

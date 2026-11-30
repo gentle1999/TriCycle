@@ -208,6 +208,34 @@ class ReactionDatabaseBatchWorkflowTests(unittest.TestCase):
             self.assertNotIn("input.gjf", str(plan.to_dict()))
             self.assertNotIn("metadata.json", str(plan.to_dict()))
 
+    def test_substrate_batch_includes_explicit_orca_outputs_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            downloads = root / "downloads" / "results" / "substrate-c00"
+            downloads.mkdir(parents=True)
+            (downloads / "substrate-c00.log").write_text("Gaussian\n", encoding="utf-8")
+            (downloads / "substrate-c00.orcaout").write_text("ORCA\n", encoding="utf-8")
+            (downloads / "worker.out").write_text("scheduler\n", encoding="utf-8")
+            request = ReactionBatchImportRequest(
+                project=ReactionDatabaseProjectSpec("substrate-qm", "Substrate QM"),
+                batch=CalculationLogBatchSpec(
+                    "substrate-batch", root, file_suffixes=(".log", ".orcaout")
+                ),
+                source="hpc-and-bohr.substrate-qm",
+                provenance={"workflow": "substrate Opt+Freq -> SP", "initial_guess_source": "ReactionOpt"},
+            )
+            manifest = request.resolve_batch()
+            self.assertEqual({path.suffix for path in manifest.files}, {".log", ".orcaout"})
+            self.assertEqual(len(manifest.files), 2)
+            plan = ReactionDatabasePlugin().plan_batch_import(
+                request, ExecutionContext(run_id="substrate-plan", workdir=root)
+            )
+            self.assertEqual(plan.inputs[0].metadata["included_suffixes"], [".log", ".orcaout"])
+
+    def test_batch_rejects_unsupported_output_suffix(self) -> None:
+        with self.assertRaisesRegex(InvalidRequestError, "supports only"):
+            CalculationLogBatchSpec("one", Path("/tmp/one"), file_suffixes=(".out",))
+
     def test_from_mapping_rejects_more_than_one_batch_in_one_project_request(self) -> None:
         payload = {
             "project": {"slug": "one-project", "name": "One project"},

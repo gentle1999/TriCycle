@@ -11,7 +11,7 @@ Use to ingest reaction records or import Bohr calculation logs by batch. Use `re
 
 Dry-run only validates/plans and never writes remotely. Live batch import requires an application-injected `ReactionDatabaseAdapter`, which creates the database project and returns its internal `project_id`. Keep credentials out of requests and run state.
 
-Single-reaction requests contain `reaction_id`, `reaction_smiles`, optional `conditions`, `provenance`, and artifacts. Batch requests contain exactly one project-creation description and batch directory, recursively selecting only `*.log` under `downloads/`. Preserve workflow, initial-guess source, and Bohr job group/project provenance.
+Single-reaction requests contain `reaction_id`, `reaction_smiles`, optional `conditions`, `provenance`, and artifacts. Batch requests contain exactly one project-creation description and batch directory, recursively selecting `*.log` under `downloads/` by default. For substrate Gaussian/ORCA batches, explicitly include `.orcaout` through `batch.file_suffixes`. Preserve workflow, initial-guess source, and Bohr job group/project provenance where applicable.
 
 Use `ReactionIngestRequest` for single records, retaining `idempotency_key`, provenance, and artifacts. Actual writes require injected `ReactionRepository.upsert` with dry-run disabled; `validate_only=True` only validates. The default CLI supplies no live single-reaction repository. Batch MCP adapter support does not imply live single-record upsert support. Conflict merging follows the repository contract.
 

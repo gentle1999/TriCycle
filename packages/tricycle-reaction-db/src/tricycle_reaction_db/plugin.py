@@ -106,7 +106,7 @@ class ReactionDatabasePlugin(PluginBase):
             kind="directory",
             metadata={
                 "batch_id": manifest.batch_id,
-                "included_suffix": ".log",
+                "included_suffixes": list(request.batch.file_suffixes),
                 "log_count": len(manifest.files),
                 "total_bytes": manifest.total_bytes,
                 "manifest_digest": manifest.manifest_digest,
