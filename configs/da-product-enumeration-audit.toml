@@ -1,4 +1,4 @@
-selection_dir = "artifacts/datasets/zinc-instock/2026-10-26/selected-v8-integrated-stereo-actual-p95-stratified-maxmin"
-selection_freeze_sha256 = "1383514ce26f00ffb77ea79dc6f417cb0187e74058cb8f90fce04e25ea438a31"
-output_dir = "artifacts/audits/da-enumeration-alignment/2026-10-26/final"
+selection_dir = "artifacts/datasets/zinc-instock/2026-11-04/v15-rebuild-212828/selected"
+selection_freeze_sha256 = "997495d0968b1a12437db7e10ce69d6780db6d1a901e592b16f8f2f964d0f0a4"
+output_dir = "reports/zinc-screening/2026-11-04-v15-212828/enumeration-audit"
 workers = 16

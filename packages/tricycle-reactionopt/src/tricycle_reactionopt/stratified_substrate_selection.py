@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import multiprocessing
+import re
 import sqlite3
 import tomllib
 from concurrent.futures import ProcessPoolExecutor
@@ -32,6 +33,10 @@ class StratifiedSelectionRequest:
     fingerprint_chirality: bool = True
     workers: int = 16
     batch_size: int = 2000
+    fixed_substrates_csv: str | None = None
+    fixed_substrates_sha256: str | None = None
+    excluded_substrates_csv: str | None = None
+    excluded_substrates_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if not self.classification_dir or not self.output_dir:
@@ -46,6 +51,20 @@ class StratifiedSelectionRequest:
             raise ValueError('fingerprint_chirality must be a boolean')
         if self.workers > 64 or self.batch_size > 10000:
             raise ValueError('workers must be <=64 and batch_size <=10000')
+        if (self.fixed_substrates_csv is None) != (self.fixed_substrates_sha256 is None):
+            raise ValueError('Fixed substrates require both CSV and SHA256')
+        if self.fixed_substrates_csv is not None and (
+                not isinstance(self.fixed_substrates_csv, str) or not self.fixed_substrates_csv
+                or not isinstance(self.fixed_substrates_sha256, str)
+                or not re.fullmatch(r'[a-f0-9]{64}', self.fixed_substrates_sha256)):
+            raise ValueError('Invalid fixed substrate CSV/SHA256 binding')
+        if (self.excluded_substrates_csv is None) != (self.excluded_substrates_sha256 is None):
+            raise ValueError('Excluded substrates require both CSV and SHA256')
+        if self.excluded_substrates_csv is not None and (
+                not isinstance(self.excluded_substrates_csv, str) or not self.excluded_substrates_csv
+                or not isinstance(self.excluded_substrates_sha256, str)
+                or not re.fullmatch(r'[a-f0-9]{64}', self.excluded_substrates_sha256)):
+            raise ValueError('Invalid excluded substrate CSV/SHA256 binding')
 
 
 def allocate_quotas(counts: dict[str, int], target: int, minimum: int) -> dict[str, int]:
@@ -130,6 +149,88 @@ def _readonly(database: Path) -> sqlite3.Connection:
     return sqlite3.connect(database.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
 
 
+def _fixed_rows(request: StratifiedSelectionRequest, frozen: dict) -> dict[str, list[dict]]:
+    """Validate explicit fixed identities and named admission exceptions."""
+    from rdkit import Chem
+    from rdkit.Chem import rdFingerprintGenerator
+
+    from .substrate_selection import connectivity, stereoisomer_identity
+
+    result: dict[str, list[dict]] = {'ene': [], 'diene': []}
+    if request.fixed_substrates_csv is None:
+        return result
+    path = Path(request.fixed_substrates_csv)
+    if _sha256(path) != request.fixed_substrates_sha256:
+        raise ValueError('Fixed substrate CSV checksum mismatch')
+    classifier = SubstrateClassifier(ScreeningRules.from_mapping(frozen['screening_rules']))
+    generator = rdFingerprintGenerator.GetMorganGenerator(radius=3, fpSize=request.fingerprint_bits,
+                                                          includeChirality=request.fingerprint_chirality)
+    seen, identifiers = set(), set()
+    with path.open(newline='') as stream:
+        reader = csv.DictReader(stream)
+        if set(reader.fieldnames or []) != {'role', 'substrate_id', 'smiles', 'screening_reason'}:
+            raise ValueError('Fixed CSV requires role, substrate_id, smiles, screening_reason')
+        for line, item in enumerate(reader, 2):
+            role = item['role']
+            if role not in result or not item['substrate_id']:
+                raise ValueError('Invalid fixed substrate role/identifier')
+            identity = stereoisomer_identity(item['smiles'])
+            if (role, identity) in seen or (role, item['substrate_id']) in identifiers:
+                raise ValueError('Duplicate fixed substrate identity or identifier')
+            seen.add((role, identity))
+            identifiers.add((role, item['substrate_id']))
+            reason = getattr(classifier.screener.evaluate(identity), role + '_reason')
+            if reason != item['screening_reason']:
+                raise ValueError('Fixed substrate admission reason differs from its explicit binding')
+            features = classifier.classify(identity, role)
+            molecule = Chem.MolFromSmiles(identity)
+            cap = frozen.get('post_screening_size_filter', {}).get(role + '_max_heavy_atoms')
+            if cap is not None and molecule.GetNumHeavyAtoms() > cap:
+                raise ValueError('Fixed substrate exceeds the role heavy-atom cap')
+            fp = generator.GetFingerprint(molecule)
+            result[role].append(dict(zinc_id='', role=role, isomeric_smiles=identity,
+                connectivity_smiles=connectivity(identity), canonical_smiles=item['smiles'],
+                source_file=str(path.resolve()), source_line=line, source_rows=1,
+                class_id=features.class_id, class_available=0, class_quota=0,
+                heavy_atom_count=molecule.GetNumHeavyAtoms(),
+                class_seed=class_seed(request.random_seed, role, features.class_id), pick_rank=0,
+                minimum_distance_to_earlier_picks='', selection_mode='fixed',
+                ene_site_count=int(role == 'ene'), diene_site_count=int(role == 'diene'),
+                ecfp6_on_bits=json.dumps(list(fp.GetOnBits()), separators=(',', ':')),
+                fixed_substrate_id=item['substrate_id'], screening_reason=reason))
+    if not seen:
+        raise ValueError('Fixed substrate CSV is empty')
+    for role, target in [('ene', request.ene_count), ('diene', request.diene_count)]:
+        if len(result[role]) > target:
+            raise ValueError('Fixed substrate count exceeds total role budget')
+    return result
+
+
+def _excluded_rows(request: StratifiedSelectionRequest) -> dict[str, set[str]]:
+    """Load checksum-bound role identities that must be absent from the sample."""
+    from .substrate_selection import stereoisomer_identity
+
+    result: dict[str, set[str]] = {'ene': set(), 'diene': set()}
+    if request.excluded_substrates_csv is None:
+        return result
+    path = Path(request.excluded_substrates_csv)
+    if _sha256(path) != request.excluded_substrates_sha256:
+        raise ValueError('Excluded substrate CSV checksum mismatch')
+    with path.open(newline='') as stream:
+        reader = csv.DictReader(stream)
+        if not {'role', 'isomeric_smiles', 'reason'} <= set(reader.fieldnames or []):
+            raise ValueError('Excluded CSV requires role, isomeric_smiles, reason')
+        for row in reader:
+            role = row['role']
+            if role not in result or not row['reason']:
+                raise ValueError('Invalid excluded substrate role/reason')
+            identity = stereoisomer_identity(row['isomeric_smiles'])
+            if identity in result[role]:
+                raise ValueError('Duplicate excluded substrate identity')
+            result[role].add(identity)
+    return result
+
+
 def _pick_class(task: dict) -> dict:
     from rdkit import Chem, DataStructs
     from rdkit.Chem import rdFingerprintGenerator
@@ -143,7 +244,8 @@ def _pick_class(task: dict) -> dict:
         cursor = conn.execute('SELECT isomeric_smiles FROM molecules WHERE class_id=? AND role=? '
                               'ORDER BY isomeric_smiles', (task['class_id'], task['role']))
         while batch := cursor.fetchmany(task['batch_size']):
-            smiles = [row[0] for row in batch]
+            excluded = set(task.get('excluded_identities', []))
+            smiles = [row[0] for row in batch if row[0] not in excluded]
             molecules = [Chem.MolFromSmiles(value) for value in smiles]
             if any(mol is None for mol in molecules):
                 raise ValueError('Classified stereoisomer failed parsing')
@@ -175,6 +277,9 @@ def _pick_class(task: dict) -> dict:
                        ene_site_count=int(task['role'] == 'ene'),
                        diene_site_count=int(task['role'] == 'diene'),
                        ecfp6_on_bits=json.dumps(list(fingerprints[index].GetOnBits()), separators=(',', ':')))
+            if task.get('fixed_mode'):
+                row.update(fixed_substrate_id='', screening_reason='accepted',
+                           heavy_atom_count=Chem.MolFromSmiles(row['isomeric_smiles']).GetNumHeavyAtoms())
             rows.append(row)
         return {'role': task['role'], 'class_id': task['class_id'], 'rows': rows}
     finally:
@@ -213,15 +318,41 @@ def select(request: StratifiedSelectionRequest) -> dict:
     quota_rows = []
     tasks = []
     rules = ScreeningRules.from_mapping(frozen['screening_rules'])
+    fixed = _fixed_rows(request, frozen)
+    omitted = _excluded_rows(request)
+    if request.fixed_substrates_csv:
+        bindings[str(Path(request.fixed_substrates_csv))] = request.fixed_substrates_sha256
+    if request.excluded_substrates_csv:
+        bindings[str(Path(request.excluded_substrates_csv))] = request.excluded_substrates_sha256
+    for role, rows in fixed.items():
+        if any(row['isomeric_smiles'] in omitted[role] for row in rows):
+            raise ValueError('A fixed substrate is also excluded')
     with _readonly(database) as conn:
         actual_counts = dict(conn.execute('SELECT class_id,COUNT(*) FROM molecules GROUP BY class_id'))
+        excluded = {'ene': {}, 'diene': {}}
+        for role, rows in fixed.items():
+            for row in rows:
+                found = conn.execute('SELECT class_id FROM molecules WHERE role=? AND isomeric_smiles=?',
+                                     (role, row['isomeric_smiles'])).fetchone()
+                if found:
+                    if found[0] != row['class_id']:
+                        raise ValueError('Fixed substrate class disagrees with pool')
+                    excluded[role].setdefault(found[0], []).append(row['isomeric_smiles'])
+        for role, identities in omitted.items():
+            for identity in sorted(identities):
+                found = conn.execute('SELECT class_id FROM molecules WHERE role=? AND isomeric_smiles=?',
+                                     (role, identity)).fetchone()
+                if found:
+                    excluded[role].setdefault(found[0], []).append(identity)
     for role, target in [('ene', request.ene_count), ('diene', request.diene_count)]:
         counts = {r['class_id']: int(r['stereoisomers']) for r in catalog if r['role'] == role}
         if sum(counts.values()) != frozen['roles'][role]['classified_stereoisomers']:
             raise ValueError('Role inventory does not match classification metadata')
         if any(actual_counts.get(key, 0) != n for key, n in counts.items()):
             raise ValueError('Database and class count table disagree')
-        quotas = allocate_quotas(counts, target, request.minimum_per_class)
+        original_counts = dict(counts)
+        counts = {key: n-len(excluded[role].get(key, [])) for key, n in counts.items()}
+        quotas = allocate_quotas(counts, target-len(fixed[role]), request.minimum_per_class)
         for key in sorted(counts):
             n, quota = counts[key], quotas[key]
             base = min(request.minimum_per_class, n)
@@ -230,11 +361,18 @@ def select(request: StratifiedSelectionRequest) -> dict:
                 'additional_quota': quota-base, 'quota': quota,
                 'inventory_percent': 100*n/sum(counts.values()), 'sample_percent': 100*quota/target,
                 'class_seed': class_seed(request.random_seed, role, key)})
+            if request.fixed_substrates_csv:
+                fixed_count = sum(row['class_id'] == key for row in fixed[role])
+                quota_rows[-1].update(original_pool_stereoisomers=original_counts[key],
+                    excluded_fixed_stereoisomers=original_counts[key]-n,
+                    fixed_quota=fixed_count, total_quota=quota+fixed_count)
             if quota:
                 tasks.append({'database': str(database.resolve()), 'role': role, 'class_id': key,
                     'available': n, 'quota': quota, 'seed': class_seed(request.random_seed, role, key),
                     'bits': request.fingerprint_bits, 'chirality': request.fingerprint_chirality,
-                    'batch_size': request.batch_size, 'rules': rules.to_dict()})
+                    'batch_size': request.batch_size, 'rules': rules.to_dict(),
+                    'excluded_identities': excluded[role].get(key, []),
+                    'fixed_mode': bool(request.fixed_substrates_csv)})
     output.mkdir(parents=True, exist_ok=True)
     _save(output / 'request.json', asdict(request))
     _csv(output / 'class-quotas.csv', quota_rows)
@@ -242,7 +380,7 @@ def select(request: StratifiedSelectionRequest) -> dict:
     report = {'schema_version': 'stratified-substrate-selection-v1', 'status': 'running',
         'request': asdict(request), 'source_bindings': bindings, 'code_bindings': code_bindings,
         'classification_version': CLASS_VERSION, 'screening_rules': rules.to_dict(),
-        'rdkit_version': rdBase.rdkitVersion, 'historical_prior_used': False,
+        'rdkit_version': rdBase.rdkitVersion, 'historical_prior_used': bool(request.fixed_substrates_csv),
         'identity': 'Distinct canonical isomeric graphs; no fingerprint or connectivity deduplication',
         'fingerprint': {'radius': 3, 'bits': request.fingerprint_bits,
                         'includeChirality': request.fingerprint_chirality},
@@ -251,6 +389,19 @@ def select(request: StratifiedSelectionRequest) -> dict:
         'candidate_order': 'Canonical isomeric SMILES lexicographic within class',
         'seed_method': 'First four SHA256 bytes of seed:role:class_id, big-endian, masked to 31 bits',
         'completed_classes': 0, 'roles': {}}
+    if request.fixed_substrates_csv:
+        report['fixed_substrates'] = {
+            'counts': {role: len(rows) for role, rows in fixed.items()},
+            'policy': 'Fixed identities consume the total role budget; exclude exact fixed graphs from stock before residual class quotas and independent MaxMin. Fixed rows do not seed MaxMin.',
+            'exceptions': [dict(role=role, substrate_id=row['fixed_substrate_id'],
+                                isomeric_smiles=row['isomeric_smiles'], reason=row['screening_reason'])
+                           for role, rows in fixed.items() for row in rows
+                           if row['screening_reason'] != 'accepted']}
+        report['revalidation_scope'] = 'Stock picks obey current admission; fixed rows obey their checksum-bound named admission reasons, role sites and size caps.'
+    if request.excluded_substrates_csv:
+        report['excluded_substrates'] = {
+            'counts': {role: len(rows) for role, rows in omitted.items()},
+            'policy': 'Exclude checksum-bound exact role stereoisomers before class quotas and MaxMin.'}
     _save(output / 'selection.json', report)
     selected = {'ene': [], 'diene': []}
     executor = None
@@ -274,7 +425,10 @@ def select(request: StratifiedSelectionRequest) -> dict:
             executor.shutdown()
             executor = None
         for role, target in [('ene', request.ene_count), ('diene', request.diene_count)]:
-            rows = sorted(selected[role], key=lambda r: (r['class_id'], r['pick_rank']))
+            if fixed[role]:
+                _csv(output / f'fixed-{role}.csv', fixed[role])
+            selected[role].extend(fixed[role])
+            rows = sorted(selected[role], key=lambda r: (r['class_id'], r['pick_rank'], r['isomeric_smiles']))
             if len(rows) != target or len({r['isomeric_smiles'] for r in rows}) != target:
                 raise ValueError('Selected stereoisomer count is not exact and unique')
             _csv(output / f'selected-{role}.csv', rows)
@@ -284,6 +438,10 @@ def select(request: StratifiedSelectionRequest) -> dict:
                 'occupied_classes': len({r['class_id'] for r in rows}),
                 'missing_zinc_ids': sum(not r['zinc_id'] for r in rows),
                 'selected_sha256': _sha256(output / f'selected-{role}.csv')}
+            if request.fixed_substrates_csv:
+                report['roles'][role].update(fixed_selected=len(fixed[role]),
+                    sampled_selected=target-len(fixed[role]),
+                    stock_missing_zinc_ids=sum(not r['zinc_id'] for r in rows if r['selection_mode'] != 'fixed'))
         if {r['connectivity_smiles'] for r in selected['ene']} & {
                 r['connectivity_smiles'] for r in selected['diene']}:
             raise ValueError('Selected role connectivity sets overlap')
@@ -291,7 +449,8 @@ def select(request: StratifiedSelectionRequest) -> dict:
             if _sha256(Path(path)) != digest:
                 raise ValueError('Source data or selection code changed during execution')
         report.update(status='succeeded', selected_revalidated=True, source_unchanged=True,
-                      role_connectivity_sets_disjoint=True, selection_frozen_before_historical_comparison=True)
+                      role_connectivity_sets_disjoint=True,
+                      selection_frozen_before_historical_comparison=not bool(request.fixed_substrates_csv))
         report['outputs'] = {str(p.relative_to(output)): {'sha256': _sha256(p), 'bytes': p.stat().st_size}
             for p in sorted(output.rglob('*')) if p.is_file() and p.name != 'selection.json'}
         report['freeze_sha256'] = hashlib.sha256(json.dumps(report['outputs'], sort_keys=True).encode()).hexdigest()

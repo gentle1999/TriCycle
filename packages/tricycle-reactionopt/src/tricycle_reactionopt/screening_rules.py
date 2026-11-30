@@ -18,15 +18,19 @@ BENZENE_SMARTS = "[c]1~[c]~[c]~[c]~[c]~[c]~1"
 class ScreeningRules:
     """Versioned acceptance policy; no atom-count or symmetry limits."""
 
-    version: str = "da-substrates-v8"
+    version: str = "da-substrates-v16"
     allowed_elements: tuple[str, ...] = ("C", "H", "O", "N", "F", "Cl", "S", "P")
     max_alkyl_radius: int = 2
     max_ene_sites: int = 1
     max_diene_sites: int = 1
     max_total_sites: int = 1
+    max_multi_ring_atoms: int = 2
+    max_rotatable_bonds: int = 6
+    max_bridgehead_atoms: int = 0
+    exclude_ring_ee_dienes: bool = True
 
     def __post_init__(self) -> None:
-        if self.version != "da-substrates-v8":
+        if self.version != "da-substrates-v16":
             raise InvalidRequestError("unsupported screening rules version")
         if (
             not isinstance(self.allowed_elements, (tuple, list))
@@ -44,11 +48,21 @@ class ScreeningRules:
         for name in ("max_ene_sites", "max_diene_sites", "max_total_sites"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 1:
                 raise InvalidRequestError(f"{name} must be a positive integer")
+        if type(self.max_multi_ring_atoms) is not int or self.max_multi_ring_atoms < 0:
+            raise InvalidRequestError("max_multi_ring_atoms must be a nonnegative integer")
+        if type(self.max_rotatable_bonds) is not int or self.max_rotatable_bonds < 0:
+            raise InvalidRequestError("max_rotatable_bonds must be a nonnegative integer")
+        if type(self.max_bridgehead_atoms) is not int or self.max_bridgehead_atoms < 0:
+            raise InvalidRequestError("max_bridgehead_atoms must be a nonnegative integer")
+        if type(self.exclude_ring_ee_dienes) is not bool:
+            raise InvalidRequestError("exclude_ring_ee_dienes must be boolean")
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> ScreeningRules:
         unknown = set(value) - {"version", "allowed_elements", "max_alkyl_radius",
-                                "max_ene_sites", "max_diene_sites", "max_total_sites"}
+                                "max_ene_sites", "max_diene_sites", "max_total_sites",
+                                "max_multi_ring_atoms", "max_rotatable_bonds",
+                                "max_bridgehead_atoms", "exclude_ring_ee_dienes"}
         if unknown:
             raise InvalidRequestError(f"unknown screening rules: {sorted(unknown)}")
         return cls(**dict(value))
@@ -86,6 +100,69 @@ class ScreeningSites:
     @property
     def diene_site_count(self) -> int:
         return len(self.diene_classes)
+
+
+def multi_ring_atom_count(molecule: Any) -> int:
+    """Count atoms in at least three sanitized RDKit perceived rings ([R{3-}]).
+
+    Counts cover the whole molecule, including aromatic atoms and disconnected
+    fragments. This is neither a total-ring count nor a chemical cage classifier.
+    The caller supplies a sanitized molecule with initialized SymmSSSR rings.
+    """
+    rings = molecule.GetRingInfo()
+    return sum(rings.NumAtomRings(index) >= 3 for index in range(molecule.GetNumAtoms()))
+
+
+def rotatable_bond_count(molecule: Any) -> int:
+    """Count whole-molecule RDKit NonStrict rotatable bonds, including all fragments.
+
+    Callers supply sanitized source graphs before explicit hydrogen addition.
+    Bind NonStrict explicitly instead of relying on the descriptor's default mode.
+    """
+    from rdkit.Chem import rdMolDescriptors
+
+    return rdMolDescriptors.CalcNumRotatableBonds(
+        molecule, rdMolDescriptors.NumRotatableBondsOptions.NonStrict
+    )
+
+
+def bridgehead_atom_count(molecule: Any) -> int:
+    """Count RDKit bridgehead atoms over the entire sanitized source graph.
+
+    This is not an atom ring-membership count or an epoxide exclusion.
+    Ordinary fused and spiro ring junctions alone do not establish bridgeheads.
+    """
+    from rdkit.Chem import rdMolDescriptors
+
+    return rdMolDescriptors.CalcNumBridgeheadAtoms(molecule)
+
+
+def has_ring_ee_diene(molecule: Any) -> bool:
+    """Find a conjugated E,E diene whose three bonds share one perceived ring.
+
+    Use the existing neutral C/N diene pattern and explicit RDKit E assignments.
+    This whole-molecule stock gate is not a proof of s-cis inaccessibility.
+    Acyclic E,E, E,Z, Z,Z and nonconjugated cyclic double bonds do not match.
+    """
+    from rdkit import Chem
+
+    matching = Chem.Mol(molecule)
+    Chem.Kekulize(matching)
+    rings = tuple(frozenset(ring) for ring in matching.GetRingInfo().BondRings())
+    query = Chem.MolFromSmarts(DIENE_SMARTS)
+    for path in matching.GetSubstructMatches(query, maxMatches=0):
+        left, central, right = (
+            matching.GetBondBetweenAtoms(a, b)
+            for a, b in zip(path[:-1], path[1:], strict=True)
+        )
+        if left.GetStereo() != Chem.BondStereo.STEREOE or (
+            right.GetStereo() != Chem.BondStereo.STEREOE
+        ):
+            continue
+        bonds = {left.GetIdx(), central.GetIdx(), right.GetIdx()}
+        if any(bonds <= ring for ring in rings):
+            return True
+    return False
 
 
 def site_equivalence_classes(
@@ -146,9 +223,10 @@ def diene_site_reason(molecule: Any, path: tuple[int, ...], *,
                       benzene_rings: tuple[frozenset[int], ...] | None = None) -> str:
     """Classify one matched C/N double-single-double path in either direction.
 
-    The approved topology gate blocks a ring central bond with exactly one
-    ring flanking double bond (the D endocyclic/exocyclic example). It does
-    not inspect unrelated rings or establish reaction feasibility. Callers
+    The topology gate inspects each perceived ring containing the central
+    single bond. Exactly one flanking double bond in that same ring blocks
+    the path, even when the other double bond belongs to a different ring.
+    It does not inspect unrelated rings or prove s-cis accessibility. Callers
     supply a four-atom match of DIENE_SMARTS on a Kekule molecular graph.
     """
     if benzene_rings is None:
@@ -160,7 +238,9 @@ def diene_site_reason(molecule: Any, path: tuple[int, ...], *,
     left, central, right = (
         molecule.GetBondBetweenAtoms(a, b) for a, b in zip(path[:-1], path[1:], strict=True)
     )
-    if central.IsInRing() and left.IsInRing() != right.IsInRing():
+    if any(central.GetIdx() in ring
+           and ((left.GetIdx() in ring) != (right.GetIdx() in ring))
+           for ring in molecule.GetRingInfo().BondRings()):
         return "constrained_endocyclic_exocyclic_diene"
     return "accepted"
 
@@ -260,6 +340,16 @@ def _unspecified_stereo(molecule: Any) -> bool:
         EnumerateStereoisomers,
         StereoEnumerationOptions,
     )
+
+    # A large aromatic ring can hide alternating, stereogenic double bonds
+    # until reaction enumeration Kekulizes it. Small endocyclic bonds have an
+    # intrinsic cis relationship; larger aromatic rings have no such exemption.
+    if any(
+        len(ring) > 6
+        and all(molecule.GetAtomWithIdx(index).GetIsAromatic() for index in ring)
+        for ring in molecule.GetRingInfo().AtomRings()
+    ):
+        return True
 
     explicit = Chem.AddHs(molecule)
     ranks = list(Chem.CanonicalRankAtoms(explicit, breakTies=False, includeChirality=False))
@@ -393,6 +483,14 @@ class SubstrateScreener:
             return ScreeningDecision("", "long_terminal_alkyl", "long_terminal_alkyl", oversized)
         if require_specified_stereo and _unspecified_stereo(molecule):
             return rejected("unspecified_stereo")
+        if multi_ring_atom_count(molecule) > self.rules.max_multi_ring_atoms:
+            return rejected("too_many_multi_ring_atoms")
+        if rotatable_bond_count(molecule) > self.rules.max_rotatable_bonds:
+            return rejected("too_many_rotatable_bonds")
+        if bridgehead_atom_count(molecule) > self.rules.max_bridgehead_atoms:
+            return rejected("too_many_bridgehead_atoms")
+        if self.rules.exclude_ring_ee_dienes and has_ring_ee_diene(molecule):
+            return rejected("ring_ee_diene")
         ene_reason = "classified_as_diene" if nd else "accepted"
         diene_reason = "accepted" if nd else "no_reactive_substructure"
         if not nd and "constrained_endocyclic_exocyclic_diene" in sites.blocked_diene_reasons:

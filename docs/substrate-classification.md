@@ -10,11 +10,11 @@ selection or clustering. Classification does not change screening or use history
 
 ## Primary classification contract
 
-`da-structural-classes-v1` declares 672 Cartesian cells, including empty and
+`da-structural-classes-v2` declares 792 Cartesian cells, including empty and
 chemically impossible combinations:
 
 - Ene: 18 center/substitution profiles × four ring topologies = 72 cells.
-- Diene: 120 center/substitution profiles × five accepted ring masks = 600 cells.
+- Diene: 120 center/substitution profiles × six ring masks = 720 cells.
 
 The centers and accepted paths come from the authoritative screening SMARTS and
 site exclusions. Exactly one inequivalent site class must exist in the requested
@@ -32,8 +32,11 @@ flags; ordinary-alkene H-count shortcuts are not applied to these sites.
 Ene topology distinguishes ring reaction bonds (`endocyclic`), non-ring bonds with
 zero ring endpoints (`acyclic`), one (`exocyclic`), or two (`inter_ring`). Diene
 masks give ring membership of the three ordered core bonds, merging reversal:
-`000`, `001`/`100`, `010`, `101`, `111`. The screening D-type `011`/`110` paths are
-not admitted. Primary mask normalization is independent of substitution orientation;
+`000`, `001`/`100`, `010`, `011`/`110`, `101`, `111`. The `011`/`110` class can
+contain accepted fused-ring paths whose central and terminal ring bonds do not
+share the same perceived ring. Admission is still decided by the ring-relative
+screening predicate, not by the global three-bit mask. Adding the class does not
+admit a path rejected by screening. Primary mask normalization is independent of substitution orientation;
 `oriented_ring_bonds` retains the alignment needed for later finer subdivisions.
 
 ## Class identifier naming
@@ -112,7 +115,7 @@ order follows role and canonical isomeric SMILES. Failures preserve partial file
 and failed state; reruns require a fresh directory.
 
 Outputs include one compressed CSV per role, a queryable annotated SQLite pool,
-the complete 672-row class table, a nonempty-class table, auxiliary tag counts,
+the complete 792-row class table, a nonempty-class table, auxiliary tag counts,
 existing selected-list annotations, matching schemes and `classification.json`.
 Identity and duplicate-source totals must be conserved exactly. SQLite keys retain
 isomeric SMILES; connectivity is a separate comparison field. Existing selection

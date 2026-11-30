@@ -1,5 +1,5 @@
-classification_dir = "artifacts/datasets/zinc-instock/2026-10-26/classified-v8-integrated-stereo-actual-p95-structural-v1"
-output_dir = "artifacts/datasets/zinc-instock/2026-10-26/selected-v8-integrated-stereo-actual-p95-stratified-maxmin"
+classification_dir = "artifacts/datasets/zinc-instock/2026-11-04/v15-rebuild-212828/classified-p95"
+output_dir = "artifacts/datasets/zinc-instock/2026-11-05/v15-fixed40-004826"
 ene_count = 2000
 diene_count = 5000
 minimum_per_class = 5
@@ -8,3 +8,5 @@ fingerprint_bits = 2048
 fingerprint_chirality = true
 workers = 16
 batch_size = 2000
+fixed_substrates_csv = "artifacts/datasets/initial-da-substrates/20261105-004559/fixed-substrates.csv"
+fixed_substrates_sha256 = "f94d6e446ada3806e1016db925007fa196b8c44677e6ba0258cb150e882cc55a"

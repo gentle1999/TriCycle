@@ -44,7 +44,7 @@ def test_serial_and_parallel_classification_preserve_every_isomer_and_source_row
         assert len({row['connectivity_smiles'] for row in rows}) == 2
         with (output / 'class-counts.csv').open() as stream:
             counts = list(csv.DictReader(stream))
-        assert len(counts) == 672
+        assert len(counts) == 792
         assert sum(int(r['stereoisomers']) for r in counts) == 6
         assert sum(int(r['source_records']) for r in counts) == 7
         conn = sqlite3.connect(output / 'classified-substrates.sqlite')

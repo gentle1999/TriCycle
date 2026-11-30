@@ -12,9 +12,9 @@ def classifier():
 
 def test_catalog_contains_declared_complete_cross_product():
     rows = class_catalog()
-    assert len(rows) == len({row['class_id'] for row in rows}) == 672
+    assert len(rows) == len({row['class_id'] for row in rows}) == 792
     assert sum(row['role'] == 'ene' for row in rows) == 72
-    assert sum(row['role'] == 'diene' for row in rows) == 600
+    assert sum(row['role'] == 'diene' for row in rows) == 720
 
 
 @pytest.mark.parametrize(('smiles', 'values', 'ring', 'extra'), [
@@ -39,13 +39,26 @@ def test_ene_substitution_and_ring_continuation_are_separate(classifier, smiles,
     ('C=CC=C', '000', None),
     ('C=CC1=CCCCC1', '001', None),
     ('C=C1C(=C)CCCC1', '010', None),
+    ('C=C1CCC[C@H]2C1=NN[C@@H]2C', '011', None),
     ('C1CCC=C(C1)C2=CCCCC2', '101', None),
     ('C1C=CC=C1', '111', 5),
 ])
-def test_all_five_accepted_diene_ring_topologies(classifier, smiles, mask, common):
+def test_all_six_admitted_diene_ring_topologies(classifier, smiles, mask, common):
     result = classifier.classify(smiles, 'diene')
     assert result.ring_topology == mask
     assert result.common_diene_ring_size == common
+
+
+def test_cross_ring_011_class_preserves_the_same_ring_admission_boundary(classifier):
+    smiles = 'C=C1CCC[C@H]2C1=NN[C@@H]2C'
+    assert classifier.screener.evaluate(smiles).diene_reason == 'accepted'
+    baseline = classifier.classify(smiles, 'diene')
+    assert baseline.ring_topology == '011'
+    mol = Chem.MolFromSmiles(smiles)
+    reordered = Chem.RenumberAtoms(mol, list(reversed(range(mol.GetNumAtoms()))))
+    assert classifier.classify(Chem.MolToSmiles(reordered, canonical=False), 'diene').class_id == baseline.class_id
+    # A terminal double bond in the same ring as the central bond is still blocked.
+    assert classifier.screener.evaluate('C=C1C=CCCC1').diene_reason != 'accepted'
 
 
 def test_hydrogens_atom_numbering_and_reverse_paths_do_not_change_class(classifier):

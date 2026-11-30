@@ -150,6 +150,23 @@ def test_partial_class_selection_honors_quotas(tmp_path):
     assert all(counts[r['class_id']] == int(r['class_quota']) for r in rows)
 
 
+def test_checksum_bound_exclusion_precedes_quota_and_maxmin(tmp_path):
+    source = tmp_path / 'source'
+    _classification(source)
+    identity = stereoisomer_identity('C=CF')
+    excluded = tmp_path / 'excluded.csv'
+    excluded.write_text('role,isomeric_smiles,reason\nene,' + identity + ',failed_original_protocol\n')
+    request = StratifiedSelectionRequest(str(source), str(tmp_path / 'selected'),
+        ene_count=4, diene_count=2, minimum_per_class=0, workers=1,
+        excluded_substrates_csv=str(excluded), excluded_substrates_sha256=_sha256(excluded))
+    result = select(request)
+    rows = list(csv.DictReader((tmp_path / 'selected' / 'selected-ene.csv').open()))
+    assert len(rows) == 4 and identity not in {row['isomeric_smiles'] for row in rows}
+    assert result['excluded_substrates']['counts']['ene'] == 1
+    with pytest.raises(ValueError, match='checksum'):
+        select(replace(request, output_dir=str(tmp_path / 'bad'), excluded_substrates_sha256='0'*64))
+
+
 def test_request_rejects_historical_priors():
     with pytest.raises(TypeError):
         StratifiedSelectionRequest('source', 'out', historical_prior='history')
@@ -215,3 +232,80 @@ def test_percentile_caps_are_recomputed_per_full_role_and_retain_ties(tmp_path):
 def test_size_request_rejects_ambiguous_or_invalid_cutoffs(fields):
     with pytest.raises(ValueError):
         SizeTruncationRequest('full', 'new', **fields)
+
+
+def _fixed_csv(path, rows):
+    with path.open('w', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=['role', 'substrate_id', 'smiles', 'screening_reason'])
+        writer.writeheader()
+        for role, identifier, smiles, reason in rows:
+            writer.writerow(dict(role=role, substrate_id=identifier, smiles=smiles, screening_reason=reason))
+    return str(path), _sha256(path)
+
+
+def test_fixed_budget_excludes_duplicates_and_preserves_external_provenance(tmp_path):
+    source = tmp_path / 'source'
+    _classification(source)
+    csv_path, digest = _fixed_csv(tmp_path / 'fixed.csv', [
+        ('ene', 'initial-ethylene', 'C=C', 'accepted'),
+        ('ene', 'external-imine', 'C=N', 'accepted'),
+        ('diene', 'initial-butadiene', 'C=CC=C', 'accepted'),
+    ])
+    request = StratifiedSelectionRequest(str(source), str(tmp_path / 'selected'),
+        ene_count=5, diene_count=2, minimum_per_class=0, workers=1,
+        fixed_substrates_csv=csv_path, fixed_substrates_sha256=digest)
+    result = select(request)
+    second = select(replace(request, output_dir=str(tmp_path / 'parallel'), workers=2))
+    assert result['historical_prior_used'] is True
+    assert result['roles']['ene']['fixed_selected'] == 2
+    assert result['roles']['ene']['sampled_selected'] == 3
+    assert result['roles']['diene']['sampled_selected'] == 1
+    assert second['status'] == 'succeeded'
+    for role in ('ene', 'diene'):
+        path = Path(request.output_dir) / f'selected-{role}.csv'
+        assert path.read_bytes() == (tmp_path / 'parallel' / path.name).read_bytes()
+        rows = list(csv.DictReader(path.open()))
+        assert len({r['isomeric_smiles'] for r in rows}) == len(rows)
+        fixed = [r for r in rows if r['selection_mode'] == 'fixed']
+        assert all(r['zinc_id'] == '' and r['source_file'] == csv_path for r in fixed)
+        assert all(r['fixed_substrate_id'] for r in fixed)
+    with pytest.raises(ValueError, match='total role budget'):
+        select(replace(request, output_dir=str(tmp_path / 'too-small'), ene_count=1))
+
+
+def test_fixed_identity_reason_and_checksum_fail_closed(tmp_path):
+    source = tmp_path / 'source'
+    _classification(source)
+    path = tmp_path / 'fixed.csv'
+    values = [('ene', 'ethene', 'C=C', 'too_many_bridgehead_atoms')]
+    filename, digest = _fixed_csv(path, values)
+    request = StratifiedSelectionRequest(str(source), str(tmp_path / 'selected'),
+        ene_count=5, diene_count=2, minimum_per_class=0, workers=1,
+        fixed_substrates_csv=filename, fixed_substrates_sha256=digest)
+    with pytest.raises(ValueError, match='admission reason'):
+        select(request)
+    filename, digest = _fixed_csv(path, [('ene', 'one', 'C=C', 'accepted'),
+                                        ('ene', 'two', '[CH2]=[CH2]', 'accepted')])
+    with pytest.raises(ValueError, match='checksum'):
+        select(request)
+    with pytest.raises(ValueError, match='Duplicate fixed'):
+        select(replace(request, fixed_substrates_sha256=digest))
+    with pytest.raises(ValueError, match='both CSV and SHA256'):
+        replace(request, fixed_substrates_sha256=None)
+
+
+def test_named_fixed_exception_does_not_relax_stock_rules(tmp_path):
+    source = tmp_path / 'source'
+    _classification(source)
+    metadata = json.loads((source / 'classification.json').read_text())
+    metadata['screening_rules']['max_bridgehead_atoms'] = 0
+    (source / 'classification.json').write_text(json.dumps(metadata))
+    filename, digest = _fixed_csv(tmp_path / 'fixed.csv', [
+        ('ene', 'bridged', 'C1=C[C@@H]2CC[C@H]1C2', 'too_many_bridgehead_atoms'),
+    ])
+    result = select(StratifiedSelectionRequest(str(source), str(tmp_path / 'selected'),
+        ene_count=5, diene_count=2, minimum_per_class=0, workers=1,
+        fixed_substrates_csv=filename, fixed_substrates_sha256=digest))
+    assert result['screening_rules']['max_bridgehead_atoms'] == 0
+    assert result['fixed_substrates']['exceptions'][0]['substrate_id'] == 'bridged'
+    assert result['roles']['ene']['sampled_selected'] == 4

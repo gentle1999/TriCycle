@@ -44,7 +44,7 @@ request before execution. The project request is
 
 The request requires `source_dir`; `input_glob` selects mounted `.smi` files.
 Unknown fields fail validation. `[rules]` contains the rule version, allowed
-elements, terminal alkyl rooted-radius bound (`max_alkyl_radius`), per-role site-class caps and `max_total_sites`. Source bindings belong in the
+elements, terminal alkyl rooted-radius bound (`max_alkyl_radius`), per-role site-class caps, `max_total_sites`, `max_multi_ring_atoms`, `max_rotatable_bonds`, `max_bridgehead_atoms`, and `exclude_ring_ee_dienes`. Source bindings belong in the
 request, and actual implementation/RDKit bindings are recorded in outputs.
 Changing acceptance-rule semantics requires a reviewed protocol update; a user's explicit
 rule decisions supply authorization for that update. Archive the prior request
@@ -76,9 +76,11 @@ ring, including fused systems and paths extending outside that ring. A remote
 phenyl substituent does not veto a fully independent diene.
 
 The current rulebook admits C≡C ene centers and allows nitriles as functional
-groups. Diene ring screening is site-based: a ring central single bond with
-exactly one ring flanking double bond blocks that path, and any accepted path
-retains the molecule. Unrelated rings cannot veto a valid path. There are no
+groups. Diene ring screening is site-based: for every perceived bond ring
+containing the central single bond, exactly one flanking double bond in that
+same ring blocks the path, including when the other double bond belongs to a
+different ring in a fused system. Any accepted path
+retains the molecule. Unrelated rings cannot veto a valid path under this site predicate; the separate molecule-wide ring-membership gate still applies. There are no
 family exceptions. C≡N itself is not an ene center. O/S reacting atoms
 remain intentionally excluded, although O/S elsewhere in a molecule is allowed.
 Keep these distinctions in validation examples. Substrate acceptance does not
@@ -119,8 +121,10 @@ read the [classification contract](../../../docs/substrate-classification.md) an
 frozen stereoisomer pools (`pool_dir`); exactly one input kind is required.
 Prefer direct screening input for classification before sampling: it uses the
 native stereo-preserving pool builder without preliminary clustering or picks. Planning is offline; `--live` enables local annotation.
-Inspect the conservation and source-integrity checks, all 672 theoretical cells
-including zeros, nonempty cells and multi-label auxiliary totals. Classification
+Inspect the conservation and source-integrity checks, all theoretical cells in the bound catalog
+including zeros, nonempty cells and multi-label auxiliary totals. The catalog
+includes `011`/`110`: global ring-bond masks do not replace the ring-relative
+admission predicate. Classification
 alone does not authorize category quotas or a new representative selection.
 
 When the user explicitly chooses class quotas and class-local MaxMin sampling,
@@ -130,6 +134,29 @@ Read the owning README's capped minimum, square-root weighting, largest-remainde
 rounding and per-class seed contract. Plan first; `--live` performs authorized
 local sampling only. Do not substitute centroid clustering, presample class
 inventories, seed with historical substrates, or deduplicate by fingerprints.
+When the user explicitly requests mandatory initial members, bind
+`fixed_substrates_csv` and `fixed_substrates_sha256`. Final role counts include
+these members: remove their exact canonical isomeric identities from the stock
+inventory, subtract their counts from role budgets, perform the existing residual
+quota/MaxMin selection, and merge each fixed identity once. They do not initialize
+MaxMin. The fixed CSV requires `role,substrate_id,smiles,screening_reason`;
+`accepted` or explicitly authorized named exceptions must match the evaluator.
+Role sites and heavy-atom caps remain checked. Do not fabricate stock provenance
+or change prospective screening to admit the fixed list. Check separate fixed,
+sampled and total quotas and mark the combined selection as history-dependent.
+History-independent analysis entry points do not accept this combined space;
+reports must distinguish fixed registry members and sampled stock members.
+For explicitly confirmed, role-specific substrate failures, bind
+`excluded_substrates_csv` and `excluded_substrates_sha256` before class quotas
+and MaxMin. Record the failure evidence; remove any conflicting fixed member
+from the fixed CSV. Do not exclude an identity that has a later accepted result.
+If the user prioritizes MaxMin diversity over reuse of completed calculations,
+freeze a new baseline first. Use the package's
+`success_preserving_selection.promote_successes` with checksum-bound accepted
+identities only after the baseline is complete. Verify every class's minimum
+pairwise fingerprint distance is no smaller than the baseline and report
+before/after completed-result coverage. Preserve the baseline and previous
+selected lists; a success swap is not an original MaxMin pick.
 Inspect exact role totals, every nonempty class quota, selected stock IDs,
 stereoisomer uniqueness, strict class revalidation, source integrity and output
 freeze hashes. Keep failed/partial outputs and rerun into a fresh destination.
@@ -159,3 +186,47 @@ single gate; do not implement a post-selection or post-classification fluoroalky
 cleanup. After a change to this boundary, rerun the local raw stock scan and
 rebuild complete pools, class populations, size truncation, and authorized
 stratified sampling under new bindings. Preserve superseded outputs as evidence.
+
+
+The `max_multi_ring_atoms` gate counts atoms belonging to at least three perceived
+rings (`[R{3-}]`) across the entire sanitized molecule, including aromatic atoms
+and all fragments. The cap is inclusive and accepts nonnegative integers. It is
+not a total-ring cap, a bridgehead descriptor, or an exhaustive cage blacklist.
+Use the selected request's value and bind RDKit with the outputs. Do not switch
+to exact-three counting, a nonaromatic-only count or a per-ring-system count.
+Admission evaluates sanitized source SMILES before canonical deduplication.
+For complex polycycles, ring perception may vary across equivalent SMILES;
+record and reconcile differences between a canonical-pool forecast and the raw
+rescan without silently changing the ring algorithm or source representation.
+When changing this boundary, rerun raw-stock screening and the complete downstream
+classification, P95 and MaxMin workflow. Resampling is independent: never repair
+the previous selected list by deleting and replenishing entries. Compare with
+history and the previous selection only after the new output hashes are frozen.
+
+The `max_rotatable_bonds` gate uses whole-molecule RDKit NonStrict counting,
+including all fragments, for both roles. The cap is inclusive and nonnegative.
+Do not substitute Strict, StrictLinkages, reacting-site-only counting, or a
+pair-level sum. Evaluate sanitized source graphs before explicit hydrogen addition
+and canonical deduplication. Check `too_many_rotatable_bonds` first-failure counts
+and the serialized cap, rule version, rules hash and RDKit binding. Updating this
+configuration does not authorize stopping an existing job or rewriting a frozen
+space. An authorized rebuild starts from raw stock and repeats complete
+classification, P95 and independent MaxMin selection; never patch old picks.
+
+The `max_bridgehead_atoms` gate uses RDKit `CalcNumBridgeheadAtoms` across the
+whole sanitized molecule, including every fragment. Use the selected request's
+inclusive nonnegative cap and inspect `too_many_bridgehead_atoms` counts. Do not
+substitute `[R2]`, `[R{3-}]`, total ring counts or an epoxide blacklist. Validate
+ordinary epoxides, single-edge fused epoxides, fused and spiro controls alongside
+bridged examples. The cap is a scope restriction, not proof of infeasibility.
+Changing it requires an authorized fresh raw-stock and downstream rebuild, not
+patching selected lists or changing running jobs.
+
+`exclude_ring_ee_dienes` is a strict boolean population gate. When enabled,
+reject a molecule if any existing neutral C/N conjugated diene pattern has two
+explicitly E double bonds and all three segment bonds share one RDKit perceived
+ring. No ring-size threshold is implied. Inspect `ring_ee_diene` first-failure
+counts and the serialized flag. Validate open-chain E,E, cyclic E,Z/Z,Z,
+nonconjugated cyclic double bonds and atom-order invariance as controls. Do not
+reinterpret this restriction as a measured s-cis accessibility criterion or
+change E/Z assignments. Existing frozen spaces and running jobs are unchanged.

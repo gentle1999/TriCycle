@@ -6,6 +6,11 @@ stratified MaxMin selection. The selected role tables define the ordered Cartesi
 substrate-pair space. Product enumeration is a subsequent operation on explicit
 pairs; neither a pair nor an enumerated product establishes reaction success.
 
+The current frozen DA campaign is bound by
+[the campaign resource configuration](../configs/da-v16-current-resources.toml).
+The generation requests below are reusable recipe examples; they do not rebind
+that frozen selection or its model checkpoint.
+
 This space is separate from the labeled database snapshot described in
 [frozen sampling spaces](frozen-sampling-space.md). Existing replay experiments
 keep their own dataset, model, cost, and evaluation bindings. Selecting the ZINC
@@ -13,7 +18,7 @@ space does not supply GT labels or authorize rebinding an existing experiment.
 
 ## Maintained recipe
 
-| Stage | Current configuration | Owning implementation |
+| Stage | Reference configuration | Owning implementation |
 | --- | --- | --- |
 | Raw stock admission | [Local screening](../configs/zinc-instock-local-screening.toml), or [mounted screening](../configs/zinc-substrate-screening.toml) | `screening.py`, `screening_parallel.py`, `screening_rules.py` |
 | Complete stereoisomer pools and structural classes | [Classification](../configs/zinc-substrate-classification.toml) | `substrate_selection.py` pool builder, `substrate_classes.py`, `classify_substrates.py` |
@@ -35,8 +40,24 @@ ties at the derived boundary. Class populations and quotas are recomputed after
 truncation. Quotas use capped class minima followed by square-root residual
 weights and deterministic largest-remainder allocation. Class-local MaxMin uses
 chiral ECFP6 and Tanimoto distance with stable ordering and derived class seeds.
-Historical molecules are read only after selection is frozen; they never supply
-anchors, quotas, or admission exceptions.
+Without a fixed-list request, historical molecules are read only after selection
+is frozen. An explicitly authorized, checksum-bound fixed substrate list reserves
+seats inside the total role budgets. Remove its exact isomeric identities from
+the eligible stock pool, sample the residual budgets with the same class-local
+MaxMin protocol, and merge the fixed list once. Fixed members are not MaxMin
+seeds. Named admission exceptions apply only to those fixed identities and never
+relax prospective stock screening. Record fixed and sampled counts separately;
+do not describe this combined space as history-independent.
+
+The molecule-wide `[R{3-}]` atom-count, RDKit NonStrict rotatable-bond and RDKit
+bridgehead-atom caps are
+applied during raw-stock admission, together with the configured ring-contained
+E,E conjugated-diene exclusion,
+before classification and P95. A rule change rebuilds the complete pipeline from
+the raw source snapshot. Fresh MaxMin selection does not use the preceding
+selected list as a seed, keep-list, replacement pool or lower bound. An explicitly
+configured fixed initial registry is distinct from that previous selected list. Record
+selection overlap only after the new selection is frozen.
 
 The centroid-selection implementation remains available for explicitly selected
 alternative workflows and supplies the shared pool builder. It is not a stage
@@ -74,7 +95,8 @@ selection's `selection.json` binds its request, source classification, scientifi
 implementation, RDKit version, method, and output hashes. Each new exploration
 must record the selected freeze and the hashes of both selected role tables,
 and verify them before consuming molecules. Require successful selection,
-strict revalidation, unique isomeric identities, and matching declared role
+stock admission revalidation, explicit fixed-member exception checks where
+configured, unique isomeric identities, and matching declared role
 counts. Preserve the selected CSV order when using numeric Cartesian indices;
 record the role tables alongside the index convention. Do not merge pairs by
 connectivity or fingerprint equality.
@@ -90,6 +112,11 @@ preserves stereo-distinct products and traversal evidence. Follow the
 [enumeration skill](../.agents/skills/reactionopt-enumerate-da/SKILL.md); explicitly
 capped outputs must retain their incomplete status. Preparation of conformers,
 RitS inference, calculations, and sampling uses the separately selected protocol.
+
+The [initial RitS dataset acquisition strategy](zinc-initial-rits-acquisition.md)
+defines full-substrate coverage, class-pair diversity, a reserved repair budget,
+and one selected TS guess per enumerated route. Its selector and batch handoff are implemented; each execution must bind and
+verify its own checkpoint, budget, inference environment and DPA model.
 
 For an authorized independent audit, copy the audit request with a fresh output
 directory and run:

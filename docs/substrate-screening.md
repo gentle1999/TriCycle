@@ -13,7 +13,7 @@ The local-copy request is
 The reference notebook records ancestry; the current chemical policy is the
 approved version below, rather than the notebook's original filters.
 
-## Rulebook: `da-substrates-v8`
+## Rulebook: `da-substrates-v16`
 
 | ID | Scope | Acceptance condition |
 | --- | --- | --- |
@@ -24,12 +24,16 @@ approved version below, rather than the notebook's original filters.
 | R05 | Both | Triple bonds and nitrile substituents are permitted. C≡N itself is not an ene center. |
 | R06 | Sites | Neutral C/N double bonds or neutral C≡C supply raw ene matches. A neutral C/N double–single–double four-atom path supplies a raw diene match. |
 | R07 | Both | Every detachable terminal saturated acyclic C/H/F branch has rooted carbon-layer radius at most `max_alkyl_radius`, two in the project request. The first branch carbon is layer one; the external attachment is layer zero. |
-| R08 | ZINC only | No unspecified stereochemistry under the explicit-H double-bond/ring and stereo-enumeration checks described below. |
-| R09 | Diene site | Reject a path whose central single bond is a ring bond and exactly one flanking double bond is a ring bond. |
+| R08 | ZINC only | No unspecified stereochemistry under the explicit-H double-bond/ring and stereo-enumeration checks described below. An aromatic ring with more than six atoms is rejected because Kekulization can expose double-bond E/Z states absent from the source SMILES. |
+| R09 | Diene site | Reject a path if any perceived ring contains its central single bond and exactly one of its two flanking double bonds. Membership is relative to that same ring, including fused systems. |
 | R10 | Sites | An ene bond in an aromatic six-carbon ring is excluded. A diene path is excluded if either reacting double bond belongs to such a ring, including fused systems and paths extending outside the ring. |
 | R11 | Both | At most `max_ene_sites` symmetry-inequivalent independent ene sites and `max_diene_sites` accepted diene site classes, both one in the project request. Exceeding either limit rejects the entire molecule. |
 | R11c | Both | The sum of independent ene and accepted diene equivalence-class counts is at most `max_total_sites`, one in the project request. Together with site presence this requires exactly one class in total; mixed (1,1) molecules are rejected. |
 | R12 | Classification | Any molecule with at least one accepted diene path enters only the diene collection. A molecule with no accepted diene path and at least one independent ene site enters the ene collection. |
+| R13 | Both | The number of atoms belonging to at least three perceived rings (`[R{3-}]`) is at most `max_multi_ring_atoms`, two in the project request. Count across the entire molecule, including aromatic atoms and all fragments. |
+| R14 | Both | Whole-molecule RDKit NonStrict rotatable-bond count is at most `max_rotatable_bonds`, six in the project requests. Include all fragments and retain the boundary. |
+| R15 | Both | Whole-molecule RDKit `CalcNumBridgeheadAtoms` is at most `max_bridgehead_atoms`, zero in the project requests. Include all fragments and retain the boundary. |
+| R16 | Both | When `exclude_ring_ee_dienes` is true, reject a molecule containing a conjugated E,E diene segment whose three bonds belong to one RDKit perceived ring. |
 
 O/S/P reacting atoms remain excluded. These elements can occur elsewhere.
 C=O, C=S, N=O and O/S-containing four-atom paths do not establish eligibility.
@@ -38,6 +42,119 @@ are not dienes: the query requires two double bonds. There is no heavy-atom
 cap, requirement for local symmetry or mirror equivalence, scaffold quota, 3D embedding,
 conformer search or energy filter. Graph admission does not prove useful
 uncatalyzed DA reactivity.
+
+## Ring-relative diene topology
+
+R09 evaluates each neutral C/N double-single-double path on the canonical
+Kekule graph. For every RDKit perceived bond ring containing the central single
+bond, exactly one flanking double bond in that ring blocks the site with
+`constrained_endocyclic_exocyclic_diene`. A flanking bond in a different ring
+is still outside the ring being tested. This closes the fused-ring loophole
+where both flanking bonds are globally ring bonds but the path is constrained
+in an endocyclic/exocyclic arrangement relative to a constituent ring.
+
+This is a local structural exclusion, not a blanket ban on exocyclic double
+bonds or fused scaffolds. An acyclic central bond, both flanking bonds inside
+the same tested ring, or both outside it do not trigger that ring's predicate.
+There is no new ring-size threshold. A separate accepted diene site remains
+eligible subject to the existing whole-molecule gates and site-count limits.
+Screening and product enumeration consume the same predicate. Passing this
+check does not establish physical s-cis accessibility or reaction feasibility.
+Existing frozen spaces and running jobs retain their original bindings;
+a revised target space requires a fresh complete rebuild, not patched picks.
+
+## Ring-contained E,E diene exclusion
+
+R16 is an explicit stock-population exclusion controlled by the boolean
+`exclude_ring_ee_dienes`. It matches the existing neutral C/N conjugated diene
+pattern on a copy of the sanitized source graph after Kekulization. Both
+flanking double bonds must have RDKit `STEREOE` assignments, and all three
+bonds in the double-single-double segment must belong to the same perceived
+ring (`BondRings`). There is no ring-size cutoff. Check every matching segment
+and fragment; a match excludes the molecule from both substrate roles.
+
+The dedicated first-failure reason is `ring_ee_diene`, after R15. The flag is
+serialized in requests, summaries and rule hashes. Open-chain E,E dienes,
+ring-contained E,Z or Z,Z dienes, nonconjugated ring double bonds, and conjugated
+segments without a common perceived ring do not trigger this gate. Existing
+unspecified-stereochemistry checks remain in force; the gate does not assign or
+repair missing E/Z configurations.
+
+This is the authorized structural restriction, not a calculated s-cis
+accessibility test or a statement that every cyclic E,E diene is impossible.
+It does not change historical enumeration, geometry filters or running jobs.
+Rebuilding a space requires a new complete raw-stock and downstream workflow.
+
+## Bridgehead-atom gate
+
+R15 explicitly uses `CalcNumBridgeheadAtoms` on the entire sanitized source graph
+before canonical deduplication. It is distinct from R13 atom ring membership.
+`max_bridgehead_atoms` is an inclusive nonnegative integer cap; zero excludes
+bridged topologies in the current requests. It applies equally to both roles,
+including bridgeheads in remote substituents or disconnected fragments. The
+first-failure reason is `too_many_bridgehead_atoms`, evaluated after R14.
+The request, summary and rule hash serialize the cap and version; output bindings
+record RDKit and the implementation.
+
+Ordinary epoxides, an epoxide fused to one ring along a single shared edge,
+ordinary spiro junctions, anthracene, pyrene and the standard fused steroid
+skeleton have no RDKit bridgehead atoms. They are not excluded by this gate alone.
+An epoxide-bearing molecule with a separate bridged framework is still excluded.
+The rule restricts exploration scope; it does not assert that every bridged
+substrate is impossible to embed or optimize. It can remove successful substrates.
+
+A change requires a fresh raw-stock scan and complete downstream classification,
+P95 and independent MaxMin selection when a rebuild is authorized. Existing
+frozen spaces and running jobs retain their recorded protocol.
+
+## Rotatable-bond gate
+
+R14 uses `CalcNumRotatableBonds(molecule, NumRotatableBondsOptions.NonStrict)`
+explicitly, on the sanitized source graph before explicit hydrogen addition and
+canonical deduplication. It retains otherwise eligible amide/ester single bonds rather than applying
+Strict's exclusions; neither Strict nor StrictLinkages is substituted.
+Ring bonds, multiple bonds and bonds to terminal heavy atoms remain excluded. Count the entire
+molecule, including remote substituents and disconnected fragments, for both roles.
+The cap is a nonnegative integer; zero is valid, while booleans and fractional
+values are rejected. Values above the inclusive cap produce
+`too_many_rotatable_bonds`, after the existing ring-membership gate. Request and
+summary records include the cap, rule version, rules hash and RDKit version.
+
+This is a conformational-complexity bound, not a guarantee of successful
+embedding, TS preparation or reaction feasibility. Changing it requires a fresh
+raw-stock scan and complete downstream classification, P95 and independent
+MaxMin selection. Do not delete and refill an existing selected list. Historical
+outputs remain immutable; updating configuration alone does not rebuild a space.
+
+## Atom ring-membership gate
+
+R13 uses sanitized RDKit SymmSSSR ring membership, equivalent to counting
+`[R{3-}]` matches. It includes atoms in four or more perceived rings; exact
+`[*R3]` counting is not the configured rule. Count each matching atom once,
+sum over the complete molecule, and retain the boundary (`count <= cap`).
+Evaluate the sanitized source SMILES before canonical deduplication, as with the
+other admission predicates. Ring perception can depend on representation for
+complex polycycles; a forecast computed from canonical pool SMILES is not an
+exact substitute for rescanning the source. Bind the raw snapshot and RDKit
+version, preserve any forecast discrepancy, and audit selected canonical exports
+with the current evaluator before freezing them.
+There is no restriction to the reacting site, one connected ring system, carbon,
+or nonaromatic atoms. No embedding, geometry repair, or scaffold blacklist is
+involved. `too_many_multi_ring_atoms` is the first-failure reason for this gate,
+evaluated after the existing site, alkyl and specified-stereo gates.
+
+This is a reproducible ring-complexity policy, not an exhaustive cage classifier
+or a bound on total ring count. Anthracene and the standard steroid ring skeleton
+have zero matching atoms; pyrene and bicyclo[1.1.1]pentane have two and pass this
+gate. Adamantane has four and cubane eight. Passing this gate alone does not
+establish full substrate admission or conformational feasibility. RDKit's
+`CalcNumBridgeheadAtoms` is a different descriptor and is not used by R13.
+
+Changing this gate requires a new rule binding and a fresh raw-stock scan,
+complete deduplication/classification, recomputed role-specific P95, fresh class
+quotas and independent MaxMin selection. Never delete and refill entries in an
+old selected list. Historical rules and artifacts retain their original meaning;
+the current evaluator rejects superseded rule versions.
 
 ## Site identity and counts
 

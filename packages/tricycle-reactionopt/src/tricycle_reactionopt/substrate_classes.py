@@ -9,9 +9,9 @@ from typing import Any
 
 from .screening_rules import ScreeningRules, SubstrateScreener
 
-CLASS_VERSION = 'da-structural-classes-v1'
+CLASS_VERSION = 'da-structural-classes-v2'
 ENE_RINGS = ('acyclic', 'endocyclic', 'exocyclic', 'inter_ring')
-DIENE_RINGS = ('000', '001', '010', '101', '111')
+DIENE_RINGS = ('000', '001', '010', '011', '101', '111')
 
 # Atom 99 is the selected site atom; all remaining query atoms are outside it.
 LOCAL_SMARTS = {
