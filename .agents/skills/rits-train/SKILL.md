@@ -5,6 +5,8 @@ description: "Plan or explicitly submit a RitS training job to Bohr from a TOML 
 
 # Train RitS
 
+Before any new live task, follow the [source-version authority workflow](../rits-model/SKILL.md#source-version-authority): resolve the requested GitHub ref, pin its full commit, and verify the delivered source and any separate patches. Local checkout paths do not determine the version.
+
 Ordinary training has no checkpoint override. Use `rits-finetune` to start from existing weights and `resume=<path-or-run-directory>` for interrupted-training recovery.
 
 `request.toml` is the TriCycle task request. Native RitS configuration, such as Hydra YAML, remains an uploaded input artifact alongside source/data; do not convert it to TriCycle TOML. The worker executes `command`; `bash run.sh` is valid only when the script is delivered in `input_directory`. Use the selected task/image recipe for interpreter, dependency initialization, and source installation, without ad hoc pip recipes copied from skills.

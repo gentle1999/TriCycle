@@ -5,6 +5,8 @@ description: "Plan or explicitly submit a RitS fine-tuning job to Bohr from a TO
 
 # Fine-Tune RitS
 
+Before any new live task, follow the [source-version authority workflow](../rits-model/SKILL.md#source-version-authority): resolve the requested GitHub ref, pin its full commit, and verify the delivered source and any separate patches. Local checkout paths do not determine the version.
+
 Use upstream `scripts/train.py` with Hydra override `finetune_from=<checkpoint>`. It loads weights and creates a new optimizer, scheduler, and training run from current configuration. This differs from full-state `resume=<checkpoint-or-run-directory>`.
 
 Read `model.repository`/`model.revision` from the [model asset configuration](../../../packages/tricycle-rits/src/tricycle_rits/assets/rits-model.toml) and record the matching full commit SHA as `source_revision`, not a movable `main`. Validate default pretrained weights against configured `checkpoint_sha256`; user training checkpoints use their own artifact/run bindings. Do not apply the default weight hash to every checkpoint or put fixed hashes in skills.

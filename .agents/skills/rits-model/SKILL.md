@@ -7,6 +7,19 @@ description: "Create RitS training, fine-tuning, or inference jobs and submit th
 
 Use to train/fine-tune RitS or infer reaction candidates from a checkpoint.
 
+
+## Source-version authority
+
+Read the canonical GitHub repository from the
+[model asset configuration](../../../packages/tricycle-rits/src/tricycle_rits/assets/rits-model.toml).
+For every new live task, resolve the requested ref directly against that repository,
+then pin and record its full commit. For a latest-code request, resolve the remote
+default branch. A local checkout is a source cache, not the version authority;
+verify its delivered bytes against the selected remote commit. Record local patches
+as separate diffs and hashes, never as unmodified upstream code. Keep existing runs
+pinned and retain offline, network-free planning. Updating the source binding does
+not authorize scientific protocol changes.
+
 ## Inputs
 
 Model asset configuration requires the current `schema` and `[model]` table and accepts only declared model fields. See the package README; flattened formats and unknown fields are errors.

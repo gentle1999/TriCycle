@@ -112,6 +112,26 @@ New comparisons use five literature baselines, each tied to a different primary 
 
 ## Codex decision-call diagnostics
 
+For new replay preparations, `[decision_agent] auth_mode = "api_key"` makes each
+decision and review `codex exec` call use the dedicated
+`TRICYCLE_DECISION_AGENT_API_KEY` environment variable. The controller copies
+that value to `CODEX_API_KEY` only in the decision child process and removes
+inherited ChatGPT access-token and workload-identity variables there. A missing
+key fails before launch; it never falls back to the controller's ChatGPT login.
+The default `auth_mode = "inherit"` preserves the existing CLI authentication.
+Provide the key to the supervising process through a secret manager or shell
+environment, not a TOML file or command argument. API-key calls are billed to
+the OpenAI Platform account, outside ChatGPT/Codex plan usage. The run-local
+launch record stores the mode, never the key. This setting does not modify
+frozen experiments; prepare a new run to change authentication policy.
+
+```toml
+[decision_agent]
+model = "gpt-6-luna"
+reasoning_effort = "max"
+auth_mode = "api_key"
+```
+
 Replay decision calls request Codex JSONL output with `--json`. Both ordinary
 directories and live SQLite record containers retain the following task-owned
 records; review calls use the `review-` prefix:
@@ -407,3 +427,47 @@ per-round model settings. `substrates_csv` must match the recorded input hash.
 only exported files and NumPy. Analysis assembles figures and delivery files; the
 runtime package never imports analysis code. See
 [reproducible results](../../docs/reproducible-results.md#mixed-sar-regression-baseline-figure-packages).
+
+## Initial prospective pair acquisition
+
+`python -m tricycle_sampling.initial_pairs` consumes a frozen selected substrate
+space and creates an explicit pair ledger, integer class quotas and molecule-level
+coverage audit. Install the opt-in `acquisition` extra. The configured total is the
+initial budget plus a reserved repair budget; only the initial pairs are selected.
+The selector uses minimum-L1 population quotas, hard coverage floors, degree and
+partner-class balancing, and a declared SHA256/ECFP6 shortlist approximation.
+`--previous` preserves verified prior pairs while expanding the budget. See the
+[initial acquisition guide](../../docs/zinc-initial-rits-acquisition.md).
+For a newly frozen substrate space, `--carry-over <prior-pair-selection>`
+verifies the prior selection and pair ledger, then reindexes only pairs whose
+exact stereochemical substrates remain in the new space. Carried pairs consume
+the current budget and retain their original pair IDs. This can be combined
+with `--historical-accepted-csv`; duplicate historical and carried pairs count
+once. The output manifest records retained and excluded prior pairs.
+The selector also accepts a hash-bound success-preserving promotion of a frozen
+MaxMin selection. `--historical-accepted-csv` seeds an initial selection with
+all previously accepted DPA substrate pairs still present in that promotion.
+It also accepts a hash-bound `tricycle.embedding-replacement/v1` successor
+that changes exactly one same-class substrate after a recorded embedding failure.
+Use `--carry-over` with the prior pair selection to retain every pair whose
+stereochemical substrates remain selected.
+It indexes prior paths by role-specific isomeric reactant SMILES and unmapped
+isomeric product SMILES, retaining source row and reaction hashes. Historical
+pairs count against the configured pair budget; their individual route results
+must still be matched to the complete native enumeration before optimization
+tasks are omitted. This option and `--previous` are mutually exclusive.
+After complete native enumeration, `python -m tricycle_sampling.dpa_route_reuse`
+verifies both manifests and their CSV hashes, matches exact role-specific
+reactants plus stereochemical product identity, and writes a complete
+`route-task-ledger.csv`. `pending-routes.csv` has contiguous indices for TS
+guess generation; `reused-routes.csv` retains the accepted prior optimization
+evidence. It never treats a prior pair alone as proof that every route was
+optimized. The prior DPA package validates optimization artifacts, not the
+unique imaginary frequency required to certify a transition state.
+To reuse a prior batch's verified DPA geometries after a substrate-space update,
+pass both `--prior-geometry-csv` (its `geometry-handoff-final.csv`) and
+`--prior-enumeration` to `dpa_route_reuse`. It checks the frozen old enumeration,
+the geometry ledger, exact reaction IDs, pair IDs, and mapped reaction SMILES.
+Only matching geometries are omitted from new DPA optimization;
+`reused-geometry.csv` retains XYZ names and checksums for downstream handoff.
+Mismatched identities remain pending and are reported.

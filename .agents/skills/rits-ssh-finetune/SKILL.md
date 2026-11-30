@@ -20,6 +20,19 @@ The image must be accessible to the remote daemon and compatible with its NVIDIA
 
 The remote SSH user needs Docker socket access, usually through the docker group or rootless Docker. Local Docker CLI sends requests through the remote context.
 
+
+## Source-version authority
+
+Read the canonical GitHub repository from the
+[model asset configuration](../../../packages/tricycle-rits/src/tricycle_rits/assets/rits-model.toml).
+For every new live task, resolve the requested ref directly against that repository,
+then pin and record its full commit. For a latest-code request, resolve the remote
+default branch. A local checkout is a source cache, not the version authority;
+verify its delivered bytes against the selected remote commit. Record local patches
+as separate diffs and hashes, never as unmodified upstream code. Keep existing runs
+pinned and retain offline, network-free planning. Updating the source binding does
+not authorize scientific protocol changes.
+
 ## Prepare the training image
 
 Use the [Dockerfile](../../../packages/tricycle-rits/docker/cu130/Dockerfile) and adjacent dependency manifest as the source of image/Torch/CUDA/dependency versions. A repository recipe does not prove the image exists on the host. Read `container_image`, `docker_context`, host, and GPU selection from TOML.
@@ -39,6 +52,49 @@ uv run --package tricycle-agent tricycle-agent run \
 ```
 
 Submission returns `external_id` (remote `job_id`). Manage with `rits.ssh.status`, `rits.ssh.logs`, `rits.ssh.terminate`, and `rits.ssh.download`. Stopping uses `docker stop` and requires `--confirm`. Downloads accept safe relative `download_paths` and local `download_dir`; retrieve required checkpoints/logs only, not the full data bundle.
+
+## Explicit full-data training
+
+For a route-aligned DPA-only corpus, prepare the input with
+`python -m tricycle_rits.dpa_corpus <request.toml>` and review its manifest
+before bundling. Bind the final route ledger, accepted historical export,
+downloaded DPA optimization results, file hashes, and expected counts. The
+worker uses only accepted historical geometries and final frames of normally
+terminated GPU optimizations whose energy agrees with the Gaussian archive;
+the route ledger's product-backward geometry is an initial guess, not a label.
+
+When the user requests all data for subsequent generation, use the packaged
+`tricycle_rits/full_training.py` worker with the selected native source. Stage its
+current bytes in the bundle and record the hash. Preparation uses native DPA
+geometry targets and the selected source's native inference graph encoder for
+Kekulé/stereo conditions. Never reconstruct conditioning stereo from TS geometry:
+mapped SMILES, including unspecified stereo, must encode identically at training
+and inference. Stage `scripts/sample_transition_state.py` and its dependencies
+alongside native DPA preprocessing. Check the manifest's conditioning policy,
+encoder/worker hashes and edge-label histogram; run the native preparation
+integration tests before training. Old tensors/checkpoints remain immutable;
+rebuild into a new directory after an authorized encoding repair.
+Preparation keeps one sample per geometry without reverse augmentation,
+validates maps/elements/native chemical bond tensors,
+and writes zero-length heldouts. It aborts on incompatible samples with a rejection
+manifest; never silently discard failures. Native system-charge/isotope encoding is
+preserved and its source-data coverage is recorded. Bind the actual training YAML
+from verified weight provenance; a shared inference YAML is not evidence of the
+original training schedule.
+
+Bind `train.limit_val_batches=0`, `evaluation=null`, and checkpoint monitoring to
+`train/loss_epoch`; preserve all other approved training settings. If the native
+trainer also creates a training-loss backup checkpoint, verify that the two
+callbacks have distinct state keys before submission. Preserve their save options;
+a separate callback class can provide a state namespace without changing checkpoint
+selection. Record any delivered source patch and its hash with the run. Verify native
+loader lengths before starting. Run functional inference before training from the
+base checkpoint and after training from the final checkpoint with matching
+`--kekulize --add_stereo` and system charge, checking output count,
+map-ordered elements and finite coordinates through `verify-inference`. The selected
+training reactions do not form an independent generalization evaluation. Record the
+final epoch/step and checkpoint hash; a submitted container does not establish that
+these post-training checks have passed.
 
 ## Long-running monitoring and recovery
 

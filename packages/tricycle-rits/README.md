@@ -4,6 +4,16 @@
 
 ## Capabilities
 
+`python -m tricycle_rits.dpa_corpus <request.toml>` assembles a route-aligned
+RitS corpus from an accepted historical DPA export and downloaded DPA/Gaussian
+worker outputs. The request binds source paths, hashes, worker/task counts, and
+expected route outcomes. For successful GPU optimizations, the assembler checks
+Gaussian normal termination, validates every XYZ trajectory frame, and takes the
+last frame only when its energy matches the final Gaussian archive. Failed
+optimizations and product-backward initial guesses are excluded. It writes an
+auditable mapped-reaction/TS CSV, route source index, and manifest under the
+requested output directory; an incompatible record aborts publication.
+
 The model job plugin ID is `tricycle.rits`; the SSH lifecycle plugin ID is `tricycle.rits.ssh`:
 
 | Capability | Purpose |
@@ -21,6 +31,14 @@ Training, fine-tuning, and inference all inherit [`tricycle-bohr`](../tricycle-b
 ## Model assets and versions
 
 Default model assets are configured in [`src/tricycle_rits/assets/rits-model.toml`](src/tricycle_rits/assets/rits-model.toml). This file owns `model.repository`, `model.revision`, `model.checkpoint_sha256`, and checkpoint paths. Skills read those fields and describe procedures without copying concrete commits/hashes or changing whenever binding values change. `load_model_asset()` reads only local TOML; `require_checkpoint()` verifies checkpoint existence and SHA-256. Asset loading never downloads source or weights.
+
+The repository named by `model.repository` is the authority for source versions.
+Before a new live task, resolve the requested branch/tag against that GitHub
+repository and pin the full commit in configuration and the run manifest. A local
+path, its `origin` URL, or its HEAD alone does not prove that it matches the
+requested remote version. Verify the delivered source against the selected commit;
+record any local patch separately with its diff and hash. Existing tasks retain
+their pinned revision. Offline planning must remain network-free.
 
 Asset configuration uses `schema = "tricycle.rits-model/v1"` and a `[model]` table, the only two allowed top-level fields. The table accepts only fields declared by `RitsModelAsset`. `revision_kind` must be `git-commit`; optional `checkpoint_dataset` records the weights' source dataset.
 
@@ -50,10 +68,10 @@ Native inference accepts exactly one of four input forms: a SMILES pair, an XYZ 
 
 Two execution layers must remain distinct:
 
-1. Ordinary `rits.infer` uses the pinned official RitS inference entry point, `scripts/sample_transition_state.py`, to construct model inference jobs directly.
+1. Ordinary `rits.infer` uses the configured repository's pinned native inference entry point, `scripts/sample_transition_state.py`, to construct model inference jobs directly.
 2. The complete TS branch in `reactionopt.profile` calls the RitS fork's `scripts/run_ts_pipeline.py`. This pipeline was added and is maintained in the fork; it is **not part of the official RitS release**. It may reuse official models/checkpoints and the candidate generator, while the fork pipeline implements stereo filtering, clustering, medoid prescreening, and staged g-xTB ranking.
 
-ReactionOpt profile requests must therefore point `code_artifact`/`input_directory` at a fork checkout containing that script. Uploading the official RitS repository does not provide the pipeline entry point. The official repository/revision in the default model TOML records base-model provenance, not the fork pipeline's source.
+ReactionOpt profile requests must therefore point `code_artifact`/`input_directory` at a fork checkout containing that script. Uploading the official RitS repository does not provide the pipeline entry point. The repository/revision in the default model TOML binds the configured fork's executable source. Weight origin and hashes are separate provenance; do not treat the original model release as this fork's code-version authority.
 
 ```mermaid
 flowchart LR
@@ -126,6 +144,60 @@ selected outputs temporarily, and validate them before publication. Contaminatio
 inside a selected remote directory is detected after transfer; temporary files are
 discarded, existing local evidence is preserved, and the error identifies the path.
 
+## Full-data generation fine-tuning
+
+When explicitly requested, `full_training.py prepare --export <CSV> --source
+<RitS> --output <new-directory>` uses the selected native DPA geometry parser
+and the native inference `process_reaction_smarts` graph encoder with
+`kekulize=true` and `add_stereo=true`. Training conditions therefore preserve
+the same mapped SMILES E/Z and tetrahedral labels used at inference, including
+unspecified stereochemistry. TS coordinates supply targets only; they must not
+be used to reconstruct the conditioning graph or infer its stereo labels.
+Native training's binary-adjacency stereo reconstruction is bypassed because
+it loses bond orders and can produce conditions unavailable at inference.
+Each exported geometry
+produces exactly one training sample, without reverse augmentation. It validates
+explicit hydrogens, complete atom maps, element order, finite coordinates, and
+chemical bonds while preserving native inference stereo edges. The v3 manifest
+records the worker, native geometry-preprocessor and inference-encoder hashes,
+conditioning policy, and edge-label histogram. Previously prepared tensors and
+trained checkpoints are not repaired in place: prepare into a new directory and
+retrain only under the selected authorization. The DPA system charge from
+the XYZ comment is repeated per atom; absent comments default to zero and must
+agree with both mapped molecular net charges. This is not per-atom formal-charge
+encoding. Source formal-charge/isotope counts are recorded. Every geometry is
+retained; incompatible rows are recorded and abort preparation rather than
+silently reducing the training corpus. Torch, PyG and RDKit come from the
+selected Docker image, not the default planning environment.
+
+The output contains all samples in `train_h.pt` and zero-length validation/test
+datasets. Set `train.limit_val_batches=0`, disable evaluation callbacks, and
+monitor `train/loss_epoch` for native checkpoint callbacks. Use the final
+checkpoint for generation. These choices require explicit full-training
+protocol authorization; do not apply them to heldout experiments.
+
+The deterministic `functional-reactions.smi` selects up to 16 training reactions.
+Native inference must also enable `--kekulize --add_stereo` and use the appropriate
+system charge (zero for neutral inputs).
+After native inference, `full_training.py verify-inference --reactions <SMI>
+--xyz <XYZ> --report <JSON>` requires one finite, map-ordered structure per input.
+This is a functional check, not an independent generalization or TS-validity
+assessment. Stage this packaged module alongside the pinned native source; no
+training implementation belongs in a task-specific launch script.
+
+Run `tests/test_full_training_native.py` inside the selected RitS image with
+`RITS_SOURCE` set to the pinned source directory. `RITS_WORKER` may select the
+explicitly staged standalone worker. These integration tests cover E/Z and
+tetrahedral labels, unspecified stereo, atom permutations, charge/isotopes,
+coordinate-independent conditions and dataset serialization. They require no
+model checkpoint or GPU; ordinary workspace tests skip them when the native
+runtime is absent.
+For exhaustive validation of a prepared corpus, also set
+`RITS_PREPARED_DATASET` and `RITS_EXPORT`; optionally set
+`RITS_VALIDATION_REPORT` to a new JSON path. The validator compares every saved
+condition with native inference, verifies each TS target against the export and
+checks all-data/empty-heldout counts without loading model weights.
+
 ## Validation
 
 ```bash
@@ -134,3 +206,33 @@ make check
 ```
 
 See [`.agents/skills/rits-infer/SKILL.md`](../../.agents/skills/rits-infer/SKILL.md) for the inference skill's operational boundaries.
+
+## Multi-route batch handoff
+
+For acquisition, send a multi-reaction file to the configured source's native
+`run_ts_pipeline.py` with disjoint index ranges; the hybrid queue shares GPU batches
+across routes. Use `python -m tricycle_rits.batch_handoff` after each completed range
+to select one minimum from its retained cluster representatives. The handoff checks
+reaction identity, finite energy/coordinates, neutral charge, and mapped atom order.
+It records routes without acceptable candidates and never substitutes an unranked
+geometry. Its selected XYZ directory is the input for DPA TS preparation; inference
+or input preparation does not establish optimization success.
+
+## Explicit post-training handoff
+
+`tools/rits_training_followup.py <request.json>` is an operations controller for
+an explicitly authorized archive-and-diagnostic handoff. Without `--live` it only
+prints the request. Live mode uses the existing SSH gateway to wait for successful
+training and download selected outputs, requires final epoch/step and functional
+inference receipts, verifies the checkpoint hash, and publishes a new archive.
+The request binds all diagnostic command arguments, inputs and source hashes.
+A per-request process lock prevents duplicate controllers; failures stop the
+handoff without retrying ambiguous inference submissions or restarting queues.
+State and logs remain in the owning task directory. Start only one controller;
+inspect its state before any recovery. The local host must remain available for
+SSH, download and subsequent diagnostic submission.
+
+Geometry comparison is retrospective analysis in
+`analysis/rits_geometry_comparison.py`, executed with the selected native RitS
+runtime to preserve RDKit/stereo behavior. Its distance summaries are diagnostic,
+not production acceptance criteria.

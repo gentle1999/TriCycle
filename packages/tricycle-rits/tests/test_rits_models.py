@@ -24,10 +24,7 @@ class RitsModelTests(unittest.TestCase):
 
         self.assertEqual(asset.model_name, "rits-rgd1-chembl-extended")
         self.assertEqual(asset.repository, "https://github.com/gentle1999/RitS")
-        self.assertEqual(
-            asset.revision,
-            "07e48da98c4d4f10d0dc1a1cc6b2acad40341c04",
-        )
+        self.assertRegex(asset.revision, r"^[0-9a-f]{40}$")
         self.assertEqual(asset.checkpoint_name, "rits.ckpt")
         self.assertEqual(asset.resolve_checkpoint(), Path("artifacts/rits/rits.ckpt"))
         self.assertEqual(asset.task_checkpoint_path, "data/rits.ckpt")

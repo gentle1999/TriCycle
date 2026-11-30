@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = ["tricycle-core"]
 
 [project.optional-dependencies]
+acquisition = ["numpy>=2,<3", "scipy>=1.17,<2", "rdkit>=2024.3.1"]
 replay = ["tricycle-sar", "tricycle-bohr", "tricycle-bohrsubmit", "tricycle-reactionopt"]
 regression = ["tricycle-sar[literature,bee]", "numpy>=2,<3"]
 
