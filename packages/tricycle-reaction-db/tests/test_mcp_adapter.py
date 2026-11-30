@@ -538,6 +538,19 @@ class McpReactionDatabaseAdapterTests(unittest.TestCase):
             ["a.log", "b.log", "c.log", "d.log"],
         )
 
+    def test_upload_groups_keep_spooled_request_size_bounded(self) -> None:
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            logs = root / "downloads"
+            logs.mkdir()
+            for index in range(17):
+                (logs / f"{index:02d}.log").write_text("Gaussian\n", encoding="utf-8")
+            request = self._request(root)
+            adapter = self._adapter()
+            upload_files, _digest = adapter._build_upload_files(request.resolve_batch())
+            groups = adapter._upload_groups(list(upload_files))
+            self.assertEqual([len(group) for group in groups], [16, 1])
+
     def _check_batch_upload(self, *, reject_second: bool) -> None:
         rest_paths: list[str] = []
         create_payload: dict[str, object] = {}
