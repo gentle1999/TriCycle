@@ -53,6 +53,16 @@ def _paths(value: object) -> tuple[Path, ...]:
     return tuple(Path(str(item)) for item in value)
 
 
+def _path_groups(value: object) -> tuple[tuple[Path, ...], ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or any(
+        not isinstance(group, (list, tuple)) for group in value
+    ):
+        raise InvalidRequestError("worker_common_paths must be a list of path lists")
+    return tuple(_paths(group) for group in value)
+
+
 def _strings(value: object) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -96,6 +106,7 @@ class BatchRequest:
     project_id: str | None = None
     machine_type: str | None = None
     common_paths: tuple[Path, ...] = ()
+    worker_common_paths: tuple[tuple[Path, ...], ...] = ()
     out_dir: Path | None = None
     job_prefix: str | None = None
     job_group_id: str | None = None
@@ -125,6 +136,8 @@ class BatchRequest:
             expand_task_specs(self.task_defaults, self.task_specs)
         if self.workers < 1:
             raise InvalidRequestError("workers must be positive")
+        if self.worker_common_paths and len(self.worker_common_paths) != self.workers:
+            raise InvalidRequestError("worker_common_paths must contain one list per worker")
         if not self.image.strip():
             raise InvalidRequestError("image must not be empty")
         if self.script is None and self.worker_script is None:
@@ -153,6 +166,7 @@ class BatchRequest:
             project_id=_env_or(payload, "project_id", "BOHR_PROJECT_ID"),
             machine_type=_env_or(payload, "machine_type", "BOHR_MACHINE_TYPE"),
             common_paths=_paths(payload.get("common_paths", None)),
+            worker_common_paths=_path_groups(payload.get("worker_common_paths", None)),
             out_dir=_optional_path(payload.get("out_dir", None)),
             job_prefix=payload.get("job_prefix"),
             job_group_id=payload.get("job_group_id"),
@@ -182,6 +196,9 @@ class BatchRequest:
             "project_id": self.project_id,
             "machine_type": self.machine_type,
             "common_paths": [str(path) for path in self.common_paths],
+            "worker_common_paths": [
+                [str(path) for path in group] for group in self.worker_common_paths
+            ],
             "out_dir": str(self.out_dir) if self.out_dir is not None else None,
             "job_prefix": self.job_prefix,
             "job_group_id": self.job_group_id,
@@ -232,11 +249,13 @@ class DpaBernyRequest:
     multi_stage_chk: bool = False
     ignore_constraints: bool = False
     one_task_per_worker: bool = False
+    worker_assignment: str = "hash"
     method: str = "dpa2"
     model_name: str = "model.ckpt.pt"
     frozen_model: str = "frozen_model.pth"
     no_freeze: bool = False
     allow_task_failures: bool = False
+    gaussian_concurrency: int = 1
     server_script: str = "/opt/deepmd-kit-3.1.0/lib/python3.12/site-packages/dihscan/pot/server.py"
     server_wait: str = "20"
     server_health_timeout: str = "120"
@@ -258,6 +277,14 @@ class DpaBernyRequest:
             raise InvalidRequestError("at least one xyz pattern is required")
         if self.workers < 1:
             raise InvalidRequestError("workers must be positive")
+        if self.worker_assignment not in {"hash", "balanced"}:
+            raise InvalidRequestError("worker_assignment must be hash or balanced")
+        if self.one_task_per_worker and self.worker_assignment != "hash":
+            raise InvalidRequestError("one_task_per_worker requires worker_assignment=hash")
+        if self.gaussian_concurrency < 1:
+            raise InvalidRequestError("gaussian_concurrency must be positive")
+        if self.engine != "dpa" and self.gaussian_concurrency != 1:
+            raise InvalidRequestError("gaussian_concurrency is only supported for engine=dpa")
         if self.engine not in {"dpa", "gaussian"}:
             raise InvalidRequestError("engine must be dpa or gaussian")
         if self.task_type not in {"ts", "opt", "auto"}:
@@ -306,11 +333,13 @@ class DpaBernyRequest:
             multi_stage_chk=bool(payload.get("multi_stage_chk", False)),
             ignore_constraints=bool(payload.get("ignore_constraints", False)),
             one_task_per_worker=bool(payload.get("one_task_per_worker", False)),
+            worker_assignment=str(payload.get("worker_assignment", "hash")),
             method=str(payload.get("method", "dpa2")),
             model_name=str(payload.get("model_name", "model.ckpt.pt")),
             frozen_model=str(payload.get("frozen_model", "frozen_model.pth")),
             no_freeze=bool(payload.get("no_freeze", False)),
             allow_task_failures=bool(payload.get("allow_task_failures", False)),
+            gaussian_concurrency=int(payload.get("gaussian_concurrency", 1)),
             server_script=str(
                 payload.get(
                     "server_script",
@@ -361,11 +390,13 @@ class DpaBernyRequest:
             "multi_stage_chk": self.multi_stage_chk,
             "ignore_constraints": self.ignore_constraints,
             "one_task_per_worker": self.one_task_per_worker,
+            "worker_assignment": self.worker_assignment,
             "method": self.method,
             "model_name": self.model_name,
             "frozen_model": self.frozen_model,
             "no_freeze": self.no_freeze,
             "allow_task_failures": self.allow_task_failures,
+            "gaussian_concurrency": self.gaussian_concurrency,
             "server_script": self.server_script,
             "server_wait": self.server_wait,
             "server_health_timeout": self.server_health_timeout,

@@ -137,6 +137,15 @@ set -euo pipefail
 
 source ./dpa-berny.env
 GAUSSIAN_CMD="${GAUSSIAN_CMD:-g16}"
+slot="${DPA_WORKER_SLOT:-}"
+slot_suffix="${slot:+-$slot}"
+server_log="server${slot_suffix}.log"
+wrapper_dir="$PWD/.dpa-client${slot_suffix}"
+mkdir -p "$wrapper_dir"
+# The DPA model service is local to this worker. Prevent gauext's HTTP client
+# from sending its loopback request through inherited platform proxies.
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+export NO_PROXY='*' no_proxy='*'
 server_pid=''
 cleanup() {
   if [[ -n \"${server_pid:-}\" ]] && kill -0 \"$server_pid\" >/dev/null 2>&1; then
@@ -150,6 +159,7 @@ export DEVICE=cuda
 mkdir -p results
 python - <<'PY'
 import json
+import os
 from pathlib import Path
 import torch
 from deepmd.pt.utils import env
@@ -162,7 +172,10 @@ torch.cuda.synchronize(env.DEVICE)
 report = {"device": str(env.DEVICE), "device_name": torch.cuda.get_device_name(env.DEVICE),
           "torch": str(torch.__version__), "cuda": torch.version.cuda,
           "forward_backward_verified": True}
-Path("results/dpa-device.json").write_text(json.dumps(report, indent=2) + "\\n")
+slot = os.environ.get("DPA_WORKER_SLOT", "")
+Path(f"results/dpa-device{('-' + slot) if slot else ''}.json").write_text(
+    json.dumps(report, indent=2) + "\\n"
+)
 print("[dpa-device] " + json.dumps(report), flush=True)
 PY
 
@@ -174,10 +187,94 @@ server_model="${DPA_SERVER_MODEL:-${DPA_FROZEN_MODEL:-frozen_model.pth}}"
 server_script="${DPA_SERVER_SCRIPT:?DPA_SERVER_SCRIPT is required}"
 [[ -f "$server_model" ]] || { printf '[dpa-berny] missing server model: %s\\n' "$server_model" >&2; exit 1; }
 [[ -f "$server_script" ]] || { printf '[dpa-berny] missing server script: %s\\n' "$server_script" >&2; exit 1; }
-python "$server_script" "$server_model" >server.log 2>&1 &
-server_pid=$!
-sleep "${DPA_SERVER_WAIT:-20}"
-kill -0 "$server_pid" >/dev/null 2>&1 || { tail -50 server.log >&2 || true; exit 1; }
+# The image fixes both the Flask server and DPA2Potential client to port 50001.
+# Bohr workers can share a host network, so give this worker a private port and
+# redirect only that client request while leaving the model and calculations intact.
+cat >"$wrapper_dir/gauext" <<'PY'
+#!/usr/bin/env python
+import os
+import sys
+
+from dihscan.pot import dpa2
+
+_post = dpa2.requests.post
+
+
+def _worker_post(url, *args, **kwargs):
+    if url == "http://localhost:50001/energy_grad":
+        url = f"http://127.0.0.1:{os.environ['DPA_SERVER_PORT']}/energy_grad"
+    return _post(url, *args, **kwargs)
+
+
+dpa2.requests.post = _worker_post
+from dihscan.main import gauext
+
+sys.exit(gauext())
+PY
+chmod +x "$wrapper_dir/gauext"
+export PATH="$wrapper_dir:$PATH"
+for attempt in 1 2 3; do
+  DPA_SERVER_PORT="$(python - <<'PY'
+import socket
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    print(sock.getsockname()[1])
+PY
+)"
+  export DPA_SERVER_PORT
+  python - "$server_script" "$DPA_SERVER_PORT" "$wrapper_dir/dpa-server-local.py" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+if source.count("port=50001") != 1:
+    raise RuntimeError("DPA server port binding changed in the image")
+Path(sys.argv[3]).write_text(
+    source.replace("port=50001", f"port={int(sys.argv[2])}")
+)
+PY
+  python "$wrapper_dir/dpa-server-local.py" "$server_model" >"$server_log" 2>&1 &
+  server_pid=$!
+  sleep "${DPA_SERVER_WAIT:-20}"
+  printf '[dpa-berny] waiting for model service on port %s (pid %s)\\n' "$DPA_SERVER_PORT" "$server_pid"
+  if python - "$server_pid" <<'PY'
+import os
+import socket
+import sys
+import time
+
+pid = int(sys.argv[1])
+port = int(os.environ["DPA_SERVER_PORT"])
+deadline = time.monotonic() + float(os.environ.get("DPA_SERVER_HEALTH_TIMEOUT", "120"))
+while True:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            sys.exit(0)
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        sys.exit(1)
+    if time.monotonic() >= deadline:
+        sys.exit(2)
+    time.sleep(1)
+PY
+  then
+    printf '[dpa-berny] model service ready on port %s\\n' "$DPA_SERVER_PORT"
+    break
+  fi
+  printf '[dpa-berny] model service unavailable on port %s (attempt %s/3)\\n' "$DPA_SERVER_PORT" "$attempt" >&2
+  tail -50 "$server_log" >&2 || true
+  if kill -0 "$server_pid" >/dev/null 2>&1; then
+    kill "$server_pid" >/dev/null 2>&1 || true
+  fi
+  wait "$server_pid" >/dev/null 2>&1 || true
+  server_pid=''
+  if [[ "$attempt" == 3 ]]; then
+    printf '[dpa-berny] model service failed to start after 3 ports\\n' >&2
+    exit 1
+  fi
+done
 """ + _serial_gaussian_tail("dpa")
     if engine == "gaussian":
         return """#!/usr/bin/env bash
@@ -188,20 +285,144 @@ GAUSSIAN_CMD="${GAUSSIAN_CMD:-g16}"
     raise InvalidRequestError(f"unsupported chemistry engine: {engine}")
 
 
+def _parallel_dpa_worker() -> str:
+    return """#!/usr/bin/env bash
+set -euo pipefail
+source ./dpa-berny.env
+slots="${DPA_GAUSSIAN_CONCURRENCY:?DPA_GAUSSIAN_CONCURRENCY is required}"
+mkdir -p results
+total_files=0
+for file in ./*.gjf; do
+  if [[ -f "$file" ]]; then
+    total_files=$((total_files + 1))
+  fi
+done
+aggregate_progress() {
+  local completed=0 failed_files=0 active=0 summary current gjf status exit_code percent remaining
+  for summary in results/g16-summary-[0-9]*.tsv; do
+    [[ -f "$summary" ]] || continue
+    while IFS=$'\\t' read -r gjf status exit_code; do
+      if [[ "$status" == OK || "$status" == FAILED ]]; then
+        completed=$((completed + 1))
+        if [[ "$status" == FAILED ]]; then
+          failed_files=$((failed_files + 1))
+        fi
+      fi
+    done <"$summary"
+  done
+  for current in results/g16-current-[0-9]*.txt; do
+    if [[ -s "$current" ]]; then
+      active=$((active + 1))
+    fi
+  done
+  remaining=$((total_files - completed))
+  if (( remaining < 0 )); then remaining=0; fi
+  percent=0
+  if (( total_files > 0 )); then percent=$((100 * completed / total_files)); fi
+  printf '[dpa-berny] progress time=%s completed=%d total=%d percent=%d ok=%d failed=%d active=%d remaining=%d\\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$completed" "$total_files" "$percent" \
+    "$((completed - failed_files))" "$failed_files" "$active" "$remaining"
+}
+(
+  monitor_sleep_pid=''
+  stop_monitor_sleep() {
+    if [[ -n "$monitor_sleep_pid" ]]; then
+      kill "$monitor_sleep_pid" >/dev/null 2>&1 || true
+      wait "$monitor_sleep_pid" >/dev/null 2>&1 || true
+    fi
+    exit 0
+  }
+  trap stop_monitor_sleep TERM
+  while :; do
+    aggregate_progress
+    sleep "${DPA_PROGRESS_INTERVAL:-30}" &
+    monitor_sleep_pid=$!
+    wait "$monitor_sleep_pid" || true
+    monitor_sleep_pid=''
+  done
+) &
+progress_pid=$!
+stop_progress() {
+  kill "$progress_pid" >/dev/null 2>&1 || true
+  wait "$progress_pid" >/dev/null 2>&1 || true
+}
+trap stop_progress EXIT
+pids=()
+for ((slot=0; slot<slots; slot++)); do
+  mkdir -p "$PWD/.gaussian-scratch-$slot"
+  DPA_WORKER_SLOT="$slot" DPA_WORKER_SLOTS="$slots" GAUSS_SCRDIR="$PWD/.gaussian-scratch-$slot" OMP_NUM_THREADS=1 DP_INTRA_OP_PARALLELISM_THREADS=1 DP_INTER_OP_PARALLELISM_THREADS=1 bash ./work-slot.sh >"slot-$slot.log" 2>&1 &
+  pids+=("$!")
+done
+failed=0
+for ((slot=0; slot<slots; slot++)); do
+  if wait "${pids[$slot]}"; then
+    printf '[dpa-berny] slot %d completed\\n' "$slot"
+  else
+    printf '[dpa-berny] slot %d failed; see slot-%d.log\\n' "$slot" "$slot" >&2
+    failed=1
+  fi
+done
+stop_progress
+trap - EXIT
+aggregate_progress
+printf 'gjf\\tstatus\\texit_code\\n' >results/g16-summary.tsv
+for ((slot=0; slot<slots; slot++)); do
+  summary="results/g16-summary-$slot.tsv"
+  if [[ -f "$summary" ]]; then
+    tail -n +2 "$summary" >>results/g16-summary.tsv
+  else
+    failed=1
+  fi
+done
+if [[ -f results/dpa-device-0.json ]]; then
+  cp results/dpa-device-0.json results/dpa-device.json
+else
+  failed=1
+fi
+(( failed == 0 ))
+"""
+
+
 def _serial_gaussian_tail(label: str) -> str:
     return f"""mkdir -p results
-printf 'gjf\\tstatus\\texit_code\\n' >results/g16-summary.tsv
+summary_file="results/g16-summary${{DPA_WORKER_SLOT:+-${{DPA_WORKER_SLOT}}}}.tsv"
+current_file="results/g16-current${{DPA_WORKER_SLOT:+-${{DPA_WORKER_SLOT}}}}.txt"
+printf 'gjf\\tstatus\\texit_code\\n' >"$summary_file"
 failures=0
+task_index=0
+task_total=0
+for candidate in ./*.gjf; do
+  [[ -f "$candidate" ]] || continue
+  if [[ -z "${{DPA_WORKER_SLOT:-}}" ]] || (( task_index % DPA_WORKER_SLOTS == DPA_WORKER_SLOT )); then
+    task_total=$((task_total + 1))
+  fi
+  task_index=$((task_index + 1))
+done
+printf '[{label}] slot=%s total=%d\\n' "${{DPA_WORKER_SLOT:-serial}}" "$task_total"
+task_index=0
+task_completed=0
 for file in ./*.gjf; do
   [[ -f \"$file\" ]] || continue
+  if [[ -n "${{DPA_WORKER_SLOT:-}}" ]] && (( task_index % DPA_WORKER_SLOTS != DPA_WORKER_SLOT )); then
+    task_index=$((task_index + 1))
+    continue
+  fi
+  task_index=$((task_index + 1))
+  printf '%s\\n' "${{file#./}}" >"$current_file"
+  printf '[{label}] slot=%s task=%s start\\n' "${{DPA_WORKER_SLOT:-serial}}" "${{file#./}}"
   rc=0
   \"$GAUSSIAN_CMD\" \"$file\" || rc=$?
   if (( rc == 0 )); then
-    printf '%s\\tOK\\t0\\n' \"$file\" >>results/g16-summary.tsv
+    printf '%s\\tOK\\t0\\n' \"$file\" >>"$summary_file"
+    status=OK
   else
-    printf '%s\\tFAILED\\t%s\\n' \"$file\" \"$rc\" >>results/g16-summary.tsv
+    printf '%s\\tFAILED\\t%s\\n' \"$file\" \"$rc\" >>"$summary_file"
+    status=FAILED
     failures=$((failures + 1))
   fi
+  task_completed=$((task_completed + 1))
+  printf '[{label}] slot=%s task=%s status=%s exit_code=%s completed=%d total=%d remaining=%d\\n' "${{DPA_WORKER_SLOT:-serial}}" "${{file#./}}" "$status" "$rc" "$task_completed" "$task_total" "$((task_total - task_completed))"
+  : >"$current_file"
 done
 if (( failures > 0 )) && [[ "${{DPA_ALLOW_TASK_FAILURES:-${{GAUSSIAN_ALLOW_TASK_FAILURES:-0}}}}" != 1 ]]; then
   printf '[{label}] %d task(s) failed\\n' \"$failures\" >&2
@@ -377,6 +598,17 @@ def _stage_batch(request: BatchRequest, *, run_id: str, workdir: Path, dry_run: 
                 _reuse_staged_path(worker_dirs[0] / "common" / common.name, destination)
             else:
                 _copy_path(source, destination)
+        for path in (request.worker_common_paths[index]
+                     if request.worker_common_paths else ()):
+            if path.name == "training-protocol.json":
+                raise InvalidRequestError("training-protocol.json must be a shared common path")
+            source = path.resolve()
+            if not source.exists():
+                raise InvalidRequestError(f"worker common path does not exist: {source}")
+            destination = worker_dir / "common" / path.name
+            if destination.exists():
+                raise InvalidRequestError(f"duplicate staged common basename: {path.name}")
+            _copy_path(source, destination)
 
     batch_config = _base_run_config(
         run_id=run_id,
@@ -403,7 +635,11 @@ def _stage_batch(request: BatchRequest, *, run_id: str, workdir: Path, dry_run: 
     )
     if any((directory / "common/training-protocol.json").exists() for directory in worker_dirs):
         batch_config["run"]["training_protocol_required"] = True
-    publish_worker_inputs(output, worker_dirs, batch_config, workdir / "artifacts/task-assets")
+    if binding is not None:
+        publish_worker_inputs(output, worker_dirs, batch_config, workdir / "artifacts/task-assets")
+    else:
+        for worker_dir in worker_dirs:
+            shutil.copytree(worker_dir, output / worker_dir.name)
     dump_toml(output / "batch.toml", batch_config)
     _write_tsv(output / "tasks.tsv", ("worker", "source_path", "cloud_path"), task_rows)
 
@@ -433,6 +669,7 @@ def _dpa_env(request: DpaBernyRequest) -> dict[str, object]:
             "DPA_NO_FREEZE": int(request.no_freeze),
             "DPA_SERVER_MODEL": request.model_name if request.no_freeze else request.frozen_model,
             "DPA_ALLOW_TASK_FAILURES": int(request.allow_task_failures),
+            "DPA_GAUSSIAN_CONCURRENCY": request.gaussian_concurrency,
             "DPA_SERVER_SCRIPT": request.server_script,
             "DPA_SERVER_WAIT": request.server_wait,
             "DPA_SERVER_HEALTH_TIMEOUT": request.server_health_timeout,
@@ -444,13 +681,11 @@ def _dpa_env(request: DpaBernyRequest) -> dict[str, object]:
 def stage_dpa_berny(
     request: DpaBernyRequest, *, run_id: str, workdir: Path, dry_run: bool
 ) -> StagedRun:
-    with tempfile.TemporaryDirectory(prefix="tricycle-chemistry-prepare-") as temporary:
-        return _stage_dpa_berny(request, run_id=run_id, workdir=workdir, dry_run=dry_run,
-                                input_root=Path(temporary))
+    return _stage_dpa_berny(request, run_id=run_id, workdir=workdir, dry_run=dry_run)
 
 
 def _stage_dpa_berny(
-    request: DpaBernyRequest, *, run_id: str, workdir: Path, dry_run: bool, input_root: Path
+    request: DpaBernyRequest, *, run_id: str, workdir: Path, dry_run: bool
 ) -> StagedRun:
     tasks = build_dpa_tasks(request)
     if request.engine == "dpa":
@@ -465,10 +700,16 @@ def _stage_dpa_berny(
     _assert_empty_output(output)
     job_prefix = compact_name(request.job_prefix or f"dpa-berny-{run_id}")
     job_group_name = compact_name(request.job_group_name or job_prefix)
-    worker_dirs = _stage_common_worker_dirs(input_root, request.workers)
+    worker_dirs = _stage_common_worker_dirs(output, request.workers)
     counts = [0] * request.workers
     for worker_dir in worker_dirs:
-        (worker_dir / "work.sh").write_text(_chemistry_worker(request.engine), encoding="utf-8")
+        if request.engine == "dpa" and request.gaussian_concurrency > 1:
+            (worker_dir / "work-slot.sh").write_text(_chemistry_worker("dpa"), encoding="utf-8")
+            (worker_dir / "work-slot.sh").chmod(0o755)
+            worker_script = _parallel_dpa_worker()
+        else:
+            worker_script = _chemistry_worker(request.engine)
+        (worker_dir / "work.sh").write_text(worker_script, encoding="utf-8")
         (worker_dir / "work.sh").chmod(0o755)
         _write_env(worker_dir / "dpa-berny.env", _dpa_env(request))
         if model_path is not None:
@@ -525,7 +766,7 @@ def _stage_dpa_berny(
     task_rows: list[dict[str, object]] = []
     for task in tasks:
         label = worker_label(task.worker, request.workers)
-        worker_dir = input_root / label
+        worker_dir = output / label
         file_contents = render_task_files(request, task)
         for filename, contents in file_contents.items():
             (worker_dir / filename).write_text(contents, encoding="utf-8")
@@ -534,7 +775,10 @@ def _stage_dpa_berny(
         json_record = ",".join(task.json_names)
         traj_record = ",".join(task.traj_names)
         with (worker_dir / "manifest.tsv").open("a", encoding="utf-8") as manifest:
-            manifest.write(f"{task.source_xyz}\t{task.gjf_name}\t{json_record}\t{traj_record}\n")
+            manifest.write(
+                f"{task.source_xyz}\t{task.gjf_name}\t{json_record}\t{traj_record}"
+                f"\t{task.comment or ''}\n"
+            )
         task_rows.append(
             {
                 "worker": label,
@@ -542,13 +786,14 @@ def _stage_dpa_berny(
                 "gjf": task.gjf_name,
                 "json": json_record,
                 "traj": traj_record,
+                "comment": task.comment or "",
             }
         )
         counts[task.worker] += 1
 
     _write_tsv(
         output / "tasks.tsv",
-        ("worker", "source_xyz", "gjf", "json", "traj"),
+        ("worker", "source_xyz", "gjf", "json", "traj", "comment"),
         task_rows,
     )
     submit_rows = [
@@ -564,6 +809,4 @@ def _stage_dpa_berny(
         output / "submit-plan.tsv", ("worker", "tasks", "job_name", "input_dir"), submit_rows
     )
     _prepared_results(output, submit_rows, "DRY_RUN" if dry_run else "PREPARED")
-    publish_worker_inputs(output, worker_dirs, batch_config, workdir / "artifacts/task-assets")
-    dump_toml(output / "batch.toml", batch_config)
     return StagedRun(run_id, output, request.workers, len(tasks), tuple(counts), "dpa-berny")

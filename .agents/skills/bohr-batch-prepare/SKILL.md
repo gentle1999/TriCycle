@@ -19,6 +19,14 @@ uv run --package tricycle-agent tricycle-agent inspect --run-dir 'runs/<date>/<t
 
 Check task count, worker partitioning, and `submit-plan.tsv` before submission. This skill neither submits nor terminates remote jobs.
 
+Generic batches without a training protocol retain complete worker inputs in their run directories; processing tasks do not enter `artifacts/task-assets`. Batches bound to a training protocol use the model-task asset store described below. Check the staged worker directory and `batch.toml` before submitting.
+
+`common_paths` go to every worker. For partition-specific inputs, use
+`worker_common_paths = [["/path/worker-000/routes.csv"], ["/path/worker-001/routes.csv"]]`
+with exactly one list per worker in index order. The same basename may appear in
+different workers, but not twice within one worker. Inspect each staged
+`worker-*/common/` directory to confirm that only its own partition is present.
+
 Use clean input directories: installed environments (`.venv`, renamed venvs with
 `pyvenv.cfg`, Conda environments) and package/tool caches fail transfer validation,
 including when present in ZIP/tar inputs. Keep source, dependency declarations,

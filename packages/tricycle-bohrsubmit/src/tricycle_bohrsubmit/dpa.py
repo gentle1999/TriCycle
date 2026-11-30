@@ -5,12 +5,15 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tricycle_core.errors import InvalidRequestError
 
 from .models import DpaBernyRequest
 from .utils import posix_cksum, sanitize_name, short_hash, worker_label
+
+if TYPE_CHECKING:
+    from rdkit import Chem
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +25,8 @@ class DpaTask:
     json_names: tuple[str, ...]
     traj_names: tuple[str, ...]
     task_type: str
+    comment: str | None
+    constraints: tuple[tuple[int, int], ...]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -32,6 +37,8 @@ class DpaTask:
             "json": list(self.json_names),
             "traj": list(self.traj_names),
             "task_type": self.task_type,
+            "comment": self.comment,
+            "constraints": [list(pair) for pair in self.constraints],
         }
 
 
@@ -56,13 +63,69 @@ def expand_xyz_patterns(patterns: tuple[str, ...]) -> tuple[Path, ...]:
     return tuple(sorted(matches, key=str))
 
 
+def mapped_reaction_comment(path: Path) -> str | None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if len(lines) < 2:
+        return None
+    comment = lines[1].strip()
+    if comment.startswith("rxn_smiles="):
+        comment = comment.removeprefix("rxn_smiles=")
+    return comment if ">>" in comment else None
+
+
+def _mapped_atoms(smiles: str, path: Path) -> tuple[Chem.Mol, dict[int, Chem.Atom]]:
+    from rdkit import Chem
+
+    parser: Any = Chem.SmilesParserParams()
+    parser.removeHs = False
+    molecule = Chem.MolFromSmiles(smiles, parser)
+    if molecule is None:
+        raise InvalidRequestError(f"invalid mapped reaction in xyz comment: {path}")
+    atoms = {atom.GetAtomMapNum(): atom for atom in molecule.GetAtoms()}
+    if 0 in atoms or len(atoms) != molecule.GetNumAtoms():
+        raise InvalidRequestError(f"reaction atoms need unique positive maps: {path}")
+    return molecule, atoms
+
+
+def reaction_constraint_pairs(path: Path, comment: str) -> tuple[tuple[int, int], ...]:
+    parts = comment.split(">>")
+    if len(parts) != 2:
+        raise InvalidRequestError(f"expected reactants>>products in xyz comment: {path}")
+    reactants, reactant_atoms = _mapped_atoms(parts[0], path)
+    products, product_atoms = _mapped_atoms(parts[1], path)
+    xyz_atoms = read_xyz_atoms(path)
+    expected_maps = set(range(1, len(xyz_atoms) + 1))
+    if set(reactant_atoms) != expected_maps or set(product_atoms) != expected_maps:
+        raise InvalidRequestError(f"reaction map sets differ from xyz atom count: {path}")
+    for index, (element, *_coordinates) in enumerate(xyz_atoms, start=1):
+        if reactant_atoms[index].GetSymbol() != element or product_atoms[index].GetSymbol() != element:
+            raise InvalidRequestError(f"xyz atom order differs from reaction maps: {path}")
+
+    def edges(molecule: Chem.Mol) -> set[tuple[int, int]]:
+        return {
+            (
+                min(bond.GetBeginAtom().GetAtomMapNum(), bond.GetEndAtom().GetAtomMapNum()),
+                max(bond.GetBeginAtom().GetAtomMapNum(), bond.GetEndAtom().GetAtomMapNum()),
+            )
+            for bond in molecule.GetBonds()
+        }
+
+    # Lock only new sigma-bond distances during the preliminary fixed optimization.
+    # Bond-order changes in the conjugated system are left free for TS optimization.
+    formed = tuple(sorted(edges(products) - edges(reactants)))
+    if not formed:
+        raise InvalidRequestError(f"mapped reaction has no newly formed bonds: {path}")
+    return formed
+
+
 def constraint_pairs(path: Path) -> tuple[tuple[int, int], ...]:
     lines = path.read_text(encoding="utf-8").splitlines()
     if len(lines) < 2:
         return ()
     marker = re.sub(r"\s+", "", lines[1])
     if not re.fullmatch(r"\d+,\d+(;\d+,\d+)*", marker):
-        return ()
+        comment = mapped_reaction_comment(path)
+        return reaction_constraint_pairs(path, comment) if comment is not None else ()
     return tuple(
         (int(left), int(right))
         for left, right in (item.split(",", 1) for item in marker.split(";"))
@@ -160,9 +223,12 @@ def render_gjf(
     final_route_line: str,
     link1_mode: str = "link1",
     multi_stage_chk: bool = False,
+    pairs: tuple[tuple[int, int], ...] | None = None,
+    preserve_title: bool = False,
 ) -> str:
     atoms = read_xyz_atoms(path)
-    pairs = constraint_pairs(path)
+    if pairs is None:
+        pairs = constraint_pairs(path)
     lines = [f"%nproc={nproc}", f"%mem={mem}"]
 
     if not pairs or link1_mode == "plain":
@@ -172,7 +238,8 @@ def render_gjf(
         return "\n".join(lines)
 
     if link1_mode == "fixed-only":
-        lines.extend([fixed_route_line, "", f"{title} fixed opt", "", f"{charge} {multiplicity}"])
+        fixed_title = title if preserve_title else f"{title} fixed opt"
+        lines.extend([fixed_route_line, "", fixed_title, "", f"{charge} {multiplicity}"])
         lines.extend(_atom_lines(atoms))
         lines.append("")
         lines.extend(f"B {left} {right} F" for left, right in pairs)
@@ -182,7 +249,8 @@ def render_gjf(
     fixed_chk = _stage_chk_name(chk_name, 0) if multi_stage_chk else chk_name
     final_chk = _stage_chk_name(chk_name, 1) if multi_stage_chk else chk_name
     lines[0:2] = [f"%nproc={nproc}", f"%mem={mem}"]
-    lines.extend([f"%chk={fixed_chk}", fixed_route_line, "", f"{title} fixed opt", ""])
+    fixed_title = title if preserve_title else f"{title} fixed opt"
+    lines.extend([f"%chk={fixed_chk}", fixed_route_line, "", fixed_title, ""])
     lines.append(f"{charge} {multiplicity}")
     lines.extend(_atom_lines(atoms))
     lines.append("")
@@ -246,12 +314,18 @@ def build_dpa_tasks(request: DpaBernyRequest) -> tuple[DpaTask, ...]:
         del route  # route is resolved again during rendering; this validates task_type here.
 
         path_string = str(source_xyz)
-        worker = index if request.one_task_per_worker else posix_cksum(path_string) % request.workers
+        if request.one_task_per_worker:
+            worker = index
+        elif request.worker_assignment == "balanced":
+            worker = index % request.workers
+        else:
+            worker = posix_cksum(path_string) % request.workers
         task_name = f"{sanitize_name(source_xyz.name)}.{short_hash(path_string)}"
         if task_name in used_names:
             task_name = f"{task_name}.{posix_cksum(path_string)}"
         used_names.add(task_name)
 
+        comment = mapped_reaction_comment(source_xyz)
         pairs = () if request.ignore_constraints else constraint_pairs(source_xyz)
         json_names: tuple[str, ...]
         traj_names: tuple[str, ...]
@@ -273,6 +347,8 @@ def build_dpa_tasks(request: DpaBernyRequest) -> tuple[DpaTask, ...]:
                 json_names=json_names,
                 traj_names=traj_names,
                 task_type=task_type,
+                comment=comment,
+                constraints=pairs,
             )
         )
     return tuple(tasks)
@@ -292,7 +368,8 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
     level_suffix = gaussian_level_suffix(request)
     chk_name = f"{task.task_name}.chk"
 
-    pairs = () if request.ignore_constraints else constraint_pairs(task.source_xyz)
+    pairs = task.constraints
+    title = task.comment or task.task_name
     if pairs and request.fixed_only:
         json_name = task.json_names[0]
         fixed_line = build_route_line(
@@ -300,7 +377,7 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
         )
         gjf = render_gjf(
             task.source_xyz,
-            title=task.task_name,
+            title=title,
             charge=request.charge,
             multiplicity=request.multiplicity,
             nproc=request.nproc,
@@ -311,6 +388,8 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
             final_route_line=fixed_line,
             link1_mode="fixed-only",
             multi_stage_chk=request.multi_stage_chk,
+            pairs=pairs,
+            preserve_title=task.comment is not None,
         )
         route_for_metadata = fixed_line
         return {
@@ -349,7 +428,7 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
         )
         gjf = render_gjf(
             task.source_xyz,
-            title=task.task_name,
+            title=title,
             charge=request.charge,
             multiplicity=request.multiplicity,
             nproc=request.nproc,
@@ -359,6 +438,8 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
             fixed_route_line=fixed_line,
             final_route_line=final_line,
             multi_stage_chk=request.multi_stage_chk,
+            pairs=pairs,
+            preserve_title=task.comment is not None,
         )
         if request.engine == "dpa":
             model_ref = f"./{request.model_name if request.no_freeze else request.frozen_model}"
@@ -377,7 +458,7 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
     plain_line = build_route_line(request.engine, route, json_name, level_suffix=level_suffix)
     gjf = render_gjf(
         task.source_xyz,
-        title=task.task_name,
+        title=title,
         charge=request.charge,
         multiplicity=request.multiplicity,
         nproc=request.nproc,
@@ -388,6 +469,8 @@ def render_task_files(request: DpaBernyRequest, task: DpaTask) -> dict[str, str]
         final_route_line=plain_line,
         link1_mode="plain",
         multi_stage_chk=request.multi_stage_chk,
+        pairs=pairs,
+        preserve_title=task.comment is not None,
     )
     if request.engine == "dpa":
         model_ref = f"./{request.model_name if request.no_freeze else request.frozen_model}"

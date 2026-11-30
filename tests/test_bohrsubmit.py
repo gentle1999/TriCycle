@@ -87,6 +87,9 @@ class BohrSubmitTests(unittest.TestCase):
             with (root / "rescue" / "batch.toml").open("rb") as handle:
                 rescue_config = tomllib.load(handle)
             self.assertEqual(rescue_config["workflow"]["engine"], "dpa")
+            self.assertNotIn("input_assets", rescue_config)
+            self.assertFalse((root / "rescue" / "worker-000" / "input-assets.json").exists())
+            self.assertFalse((root / "artifacts" / "task-assets").exists())
             self.assertFalse((root / "rescue" / "submit-extra-args.txt").exists())
             rescue_worker = (worker_input(root / "rescue", "worker-000") / "work.sh").read_text()
             self.assertIn("DPA requires CUDA; CPU fallback is disabled", rescue_worker)

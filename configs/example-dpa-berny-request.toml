@@ -9,3 +9,5 @@ model_path = "model.ckpt.pt"
 task_type = "ts"
 multi_stage_chk = false
 allow_task_failures = true
+# After a GPU smoke check, set the number of independent DPA/Gaussian slots per worker.
+# gaussian_concurrency = 4

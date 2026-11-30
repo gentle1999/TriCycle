@@ -16,6 +16,7 @@ from tricycle_core import (
     TaskStatus,
 )
 from tricycle_core.errors import InvalidRequestError
+from tricycle_core.transfer import validate_transfer_tree
 
 from .config import dump_toml, load_toml
 from .gateway import BohrWorkflowGateway
@@ -205,6 +206,18 @@ class BohrSubmitPlugin(PluginBase):
         config = load_toml(config_path)
         env = read_run_config(run_dir)
         submit_rows = _read_tsv(run_dir / "submit-plan.tsv")
+        for row in submit_rows:
+            if int(row.get("tasks", "0") or 0) == 0:
+                continue
+            worker = row.get("worker", "")
+            if not worker or Path(worker).name != worker or worker in {".", ".."}:
+                raise InvalidRequestError(f"Unsafe prepared worker name: {worker}")
+            source = run_dir / worker
+            if (source / "input-assets.json").is_file():
+                continue
+            if not source.is_dir() or Path(row.get("input_dir", "")).resolve() != source.resolve():
+                raise InvalidRequestError(f"Prepared worker input directory differs: {worker}")
+            validate_transfer_tree(source)
         existing_rows = (
             _read_tsv(run_dir / "submit-results.tsv")
             if (run_dir / "submit-results.tsv").is_file()

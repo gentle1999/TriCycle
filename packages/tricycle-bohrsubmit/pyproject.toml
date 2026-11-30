@@ -3,7 +3,7 @@ name = "tricycle-bohrsubmit"
 version = "0.1.0"
 description = "Typed Bohr batch and Gaussian/DPA-Berny workflow orchestration for TriCycle Agent."
 requires-python = ">=3.11"
-dependencies = ["tricycle-core", "tricycle-bohr"]
+dependencies = ["tricycle-core", "tricycle-bohr", "rdkit==2026.3.5"]
 
 [tool.uv.sources]
 tricycle-core = { workspace = true }

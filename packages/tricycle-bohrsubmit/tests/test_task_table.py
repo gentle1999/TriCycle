@@ -73,7 +73,8 @@ def test_roundtrip_expansion_preserves_shared_hashes_seed_and_balanced_assignmen
     tasks = [task for worker in sorted(staged.run_dir.glob("worker-*"))
              for task in worker_input(staged.run_dir, worker.name).glob("tasks/*.toml")]
     assert len(tasks) == 3
-    assert not list(staged.run_dir.glob("worker-*/tasks"))
+    assert len(list(staged.run_dir.glob("worker-*/tasks"))) == 3
+    assert not (tmp_path / "artifacts/task-assets").exists()
     for seed, task in enumerate(tasks):
         assert load_toml(task) == {**defaults, "fold": 0, "seed": seed}
     assert (staged.run_dir / "tasks.tsv").is_file()
@@ -93,3 +94,42 @@ def test_repeated_task_names_and_mixed_sources_are_rejected() -> None:
                 "machine_type": "cpu",
             }
         )
+
+
+def test_worker_common_paths_stage_only_the_assigned_worker_inputs(tmp_path: Path) -> None:
+    script = tmp_path / "worker.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    shared = tmp_path / "shared.bin"
+    shared.write_bytes(b"shared")
+    inputs = []
+    for index in range(2):
+        folder = tmp_path / f"shard-{index}"
+        folder.mkdir()
+        routes = folder / "routes.csv"
+        routes.write_text(f"shard,{index}\n")
+        inputs.append(routes)
+    request = BatchRequest.from_mapping({
+        "workers": 2, "script": str(script), "project_id": "1", "machine_type": "cpu",
+        "task_specs": [{"name": "shard-0"}, {"name": "shard-1"}],
+        "common_paths": [str(shared)],
+        "worker_common_paths": [[str(path)] for path in inputs],
+    })
+    assert BatchRequest.from_mapping(request.to_dict()).worker_common_paths == (
+        (inputs[0],), (inputs[1],)
+    )
+    run = stage_batch(request, run_id="local", workdir=tmp_path, dry_run=True).run_dir
+    for index in range(2):
+        common = run / f"worker-{index:03d}" / "common"
+        assert (common / "shared.bin").read_bytes() == b"shared"
+        assert (common / "routes.csv").read_text() == f"shard,{index}\n"
+        assert len(list(common.glob("routes.csv"))) == 1
+    assert not (tmp_path / "artifacts/task-assets").exists()
+
+
+def test_worker_common_paths_require_exact_worker_count() -> None:
+    with pytest.raises(InvalidRequestError, match="one list per worker"):
+        BatchRequest.from_mapping({
+            "workers": 2, "script": "worker.sh", "project_id": "1", "machine_type": "cpu",
+            "task_specs": [{"name": "shard-0"}, {"name": "shard-1"}],
+            "worker_common_paths": [["routes.csv"]],
+        })

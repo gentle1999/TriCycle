@@ -5,6 +5,11 @@ description: "Prepare and operate typed Bohr batch, Gaussian, and DPA-Berny work
 
 # Bohr Batch and Chemistry Workflows
 
+For the frozen Diels–Alder acquisition campaign, use the dedicated
+[Bohr DA campaign submission](../bohr-da-campaign-submit/SKILL.md) workflow to
+bind the selected space, route reuse, guess generation, GPU DPA optimization,
+and task-level recovery. This skill remains the shared Bohr adapter contract.
+
 ## Current Bohr CLI
 
 The plugin uses the current `bohr` CLI 2.x interface: public `BOHR_ID` (JSON `bohrId`) for lifecycle operations, `--output json` for machine-readable output, and `--out` for downloads/logs. Platform-internal `id` values are invalid lifecycle IDs. Migrated runs containing `bohr-id-map.tsv` are rejected; create a new request with public IDs. The adapter does not map internal IDs automatically.

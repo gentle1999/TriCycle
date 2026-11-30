@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import shlex
 import tempfile
 import time
 import zipfile
@@ -121,7 +122,12 @@ def job_for_row(run_dir: Path, row: dict[str, str], *, job_group_id: str | None 
     source = worker_input(run_dir, worker)
     is_dpa = (source / "work.sh").is_file() and (source / "dpa-berny.env").is_file()
     log_file = str(config.get("log_file", "worker.log"))
-    command = f"bash {'work.sh' if is_dpa else 'run_worker.sh'} > {log_file} 2>&1"
+    if is_dpa:
+        command = "bash -o pipefail -c " + shlex.quote(
+            f"bash work.sh 2>&1 | tee {shlex.quote(log_file)}"
+        )
+    else:
+        command = f"bash run_worker.sh > {log_file} 2>&1"
     dataset_paths = _run_list(config, "dataset_paths")
     extra_submit_args = _run_list(
         config, "extra_submit_args"

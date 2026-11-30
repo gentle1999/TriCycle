@@ -347,6 +347,14 @@ class BohrCliGateway:
             f"{shlex.join([self.config.executable, *args])}\n{result.output.strip()}"
         )
 
+    def _run_group_command(self, args: list[str], *, mode: str) -> str:
+        try:
+            return self._run(["job-group", *args], mode=mode)
+        except BohrGatewayError as exc:
+            if "unknown command" not in str(exc).lower():
+                raise
+            return self._run(["job_group", *args], mode=mode)
+
     @staticmethod
     def _job_id(output: str) -> str | None:
         try:
@@ -634,7 +642,9 @@ class BohrCliGateway:
         args.extend(str(item) for item in parameters.get("extra_submit_args", ()))
         # ``--output json`` is an output format, not a configuration file.  It
         # gives the adapter stable access to the public ``bohrJobId`` field.
-        args.extend(["--output", "json"])
+        # Live submission is already gated by the application. Confirm this
+        # billable CLI operation without changing the user's global Bohr config.
+        args.extend(["--yes", "--output", "json"])
 
         submitted_after = datetime.now().astimezone()
         try:
@@ -716,9 +726,8 @@ class BohrCliGateway:
         return parsed
 
     def create_job_group(self, name: str, project_id: str) -> str:
-        output = self._run(
+        output = self._run_group_command(
             [
-                "job_group",
                 "create",
                 "--name",
                 name,
@@ -734,9 +743,8 @@ class BohrCliGateway:
             return group_id
         try:
             value = self._json_value(
-                self._run(
+                self._run_group_command(
                     [
-                        "job_group",
                         "list",
                         "--output",
                         "json",
@@ -820,10 +828,10 @@ class BohrCliGateway:
         return self._run(args, mode="transient")
 
     def terminate_group(self, group_id: str, *, confirm: bool = False) -> str:
-        args = ["job_group", "terminate", str(group_id)]
+        args = ["terminate", str(group_id)]
         if confirm:
             args.append("--yes")
-        return self._run(args, mode="transient")
+        return self._run_group_command(args, mode="transient")
 
 @dataclass
 class InMemoryBohrGateway:

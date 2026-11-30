@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import tempfile
 from pathlib import Path
 
 from tricycle_core import timestamped_run_directory
@@ -17,7 +16,6 @@ from .staging import (
     _copy_path,
     _prepared_results,
     _write_tsv,
-    publish_worker_inputs,
 )
 from .training_protocol import worker_input
 from .utils import compact_name, posix_cksum, worker_label
@@ -89,11 +87,10 @@ def _copy_worker_support(source: Path, target: Path, workflow: dict[str, object]
 
 
 def prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path) -> StagedRun:
-    with tempfile.TemporaryDirectory(prefix="tricycle-rescue-prepare-") as temporary:
-        return _prepare_rescue(request, run_id=run_id, workdir=workdir, input_root=Path(temporary))
+    return _prepare_rescue(request, run_id=run_id, workdir=workdir)
 
 
-def _prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path, input_root: Path) -> StagedRun:
+def _prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path) -> StagedRun:
     source_run = request.source_run.resolve()
     if not source_run.is_dir():
         raise InvalidRequestError(f"source run directory not found: {source_run}")
@@ -130,7 +127,7 @@ def _prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path, input
     ).resolve()
     _assert_empty_output(output)
     worker_dirs = [
-        input_root / worker_label(index, request.workers) for index in range(request.workers)
+        output / worker_label(index, request.workers) for index in range(request.workers)
     ]
     for worker_dir in worker_dirs:
         (worker_dir / "results").mkdir(parents=True)
@@ -193,7 +190,8 @@ def _prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path, input
             handle.write(f"{gjf}\n")
         with (target_dir / "manifest.tsv").open("a", encoding="utf-8") as handle:
             handle.write(
-                f"{task.get('source_xyz', '')}\t{gjf}\t{task.get('json', '')}\t{task.get('traj', '')}\n"
+                f"{task.get('source_xyz', '')}\t{gjf}\t{task.get('json', '')}"
+                f"\t{task.get('traj', '')}\t{task.get('comment', '')}\n"
             )
         task_rows.append(
             {
@@ -202,6 +200,7 @@ def _prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path, input
                 "gjf": gjf,
                 "json": task.get("json", ""),
                 "traj": task.get("traj", ""),
+                "comment": task.get("comment", ""),
             }
         )
         counts[target_index] += 1
@@ -230,9 +229,11 @@ def _prepare_rescue(request: RescueRequest, *, run_id: str, workdir: Path, input
         }
     )
     new_config["run"] = run_section
-    publish_worker_inputs(output, worker_dirs, new_config, workdir / "artifacts/task-assets")
+    new_config.pop("input_assets", None)
     dump_toml(output / "batch.toml", new_config)
-    _write_tsv(output / "tasks.tsv", ("worker", "source_xyz", "gjf", "json", "traj"), task_rows)
+    _write_tsv(
+        output / "tasks.tsv", ("worker", "source_xyz", "gjf", "json", "traj", "comment"), task_rows
+    )
     submit_rows = [
         {
             "worker": worker_label(index, request.workers),

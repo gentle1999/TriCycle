@@ -45,6 +45,13 @@ flowchart LR
 - `submit-plan.tsv`, the pre-submission audit list.
 - After execution, `submit-results.tsv`, `status.tsv`, and `downloads/download-results.tsv`.
 
+`common_paths` are copied to every worker. For distinct inputs assigned to each worker,
+set `worker_common_paths` to a list of path lists with exactly one entry per worker,
+in worker index order. These paths are copied only into that worker's `common/`
+directory. Paths must exist, and basenames must be unique within a worker's
+`common/` directory. Use this for partitioned data instead of putting every
+partition in `common_paths`.
+
 File tasks are assigned by stable checksum; inline task tables are distributed round-robin in declaration order without renaming task files. Staging rejects nonempty output directories, path escapes, missing task inputs, and ambiguous script configurations.
 
 Download attempts every worker with a job ID in `submit-results.tsv`, including workers marked `FAILED` in `status.tsv`. A failed worker means at least one task failed; it does not justify discarding other logs and results from that worker. The download report records success/failure per worker. Job IDs pass unchanged to the gateway and remain unchanged in reports. Path separators and similar characters are percent-encoded when IDs appear in local download directories or termination log filenames. The report's `download_dir` is authoritative for the actual download location.
@@ -73,12 +80,18 @@ For generating DPA-Berny/Gaussian inputs from XYZ tasks, key fields include:
 - `xyz_patterns`, `workers`, and `engine` (`dpa` or `gaussian`).
 - DPA `model_path`, or Gaussian `functional` and `basis`.
 - `task_type` (`ts` / `opt` / `auto`), charge, multiplicity, resources, and route.
+- `gaussian_concurrency` for DPA workers (default `1`): independent DPA model services and Gaussian processes per worker, each using one local port and one serial shard of the worker's tasks. Set it only after a representative GPU smoke check; keep the worker count and task partition unchanged.
+- `worker_assignment` (default `hash`): `hash` retains stable path-based worker assignment. `balanced` assigns sorted XYZ inputs round-robin, so worker file counts differ by at most one. Use it when resharding a selected subset whose original path hashes would leave workers empty.
 - Fixed/multi-stage checkpoints, constraints, and failure handling.
 - The same image, project, machine, output, and Bohr submission fields as batch requests.
+
+If the XYZ comment is a mapped reaction SMILES (optionally prefixed by `rxn_smiles=`), preparation validates its atom maps against the XYZ coordinates, infers the newly formed bond indices for the constrained first stage, and records the exact reaction SMILES as the task comment in `tasks.tsv` and the Gaussian title. QM worker inputs stay inside the run directory; `artifacts/task-assets` is used only for modeling tasks.
 
 Resource constraints follow the engine: `engine="dpa"` requires a GPU node, while `engine="gaussian"` requires a CPU node. `machine_type` must identify an explicit NVIDIA/GPU or CPU platform specification; unrecognized specifications are rejected. Preparation, submission (including dry-run), and rescue enforce this requirement. `extra_submit_args` cannot override it through `--machine_type`, `-t`, or a configuration file.
 
 DPA Bash workers enforce `DEVICE=cuda`. Before starting the model service, they check Torch CUDA, the actual DeepMD device, and one GPU forward/backward pass, recording `results/dpa-device.json`. Failure exits immediately without CPU fallback. In DPA-Berny, Gaussian optimization runs on CPU while DPA energy/gradient evaluation runs on GPU, so the complete job requires a GPU node. Pure Gaussian jobs require CPU nodes. DPA smoke acceptance checks GPU device evidence, model-service energy/gradient requests, and optimization results together. CPU execution cannot pass even if optimization completes.
+
+The DPA worker clears inherited HTTP proxy variables and sets `NO_PROXY` for its local model service. The Gaussian `gauext` client and that service communicate over loopback; routing those requests through a platform proxy can yield a non-JSON response even when CUDA and the service startup succeed. The bundled image fixes both service and client to port 50001, which can collide when workers share a host network. Each DPA service therefore selects an available local port, checks that it bound successfully, and redirects only its paired client requests to that port. Startup retries another port up to three times; it never changes the model or optimization inputs. With `gaussian_concurrency > 1`, a worker starts that many independent services and runs one serial task shard per service. The aggregate `results/g16-summary.tsv` and per-slot logs retain task outcomes. New workers keep detailed per-task output in `slot-N.log`; `worker.log` contains only worker-level status and a 30-second aggregate heartbeat with completed, total, percent, ok, failed, active, and remaining file counts across all slots, plus a final summary. `results/g16-current-N.txt` names the file currently running in each slot, and `results/g16-summary-N.tsv` records each completed file's result. The command preserves the worker's exit status. On Bohrium, inspect running jobs through the job-detail real-time files or Web Shell when the CLI log download is unavailable. Previously submitted workers retain their staged logging behavior. A Bohr job's terminal success is not sufficient evidence of chemical success when task failures are allowed: inspect the summary and Gaussian logs.
 
 There is no dedicated ORCA input contract. Use `BatchRequest` with an explicit worker script for ORCA jobs.
 
@@ -135,7 +148,7 @@ Staging expands these rows into the TOML required by existing workers, assigns t
 
 ### Referenced inputs
 
-`BohrJobSpec.parameters.input_assets_manifest` points to a `tricycle.asset-input/v1` or v2 manifest. New batch, DPA/Gaussian, and rescue workflows prepare worker inputs in temporary directories and publish them to `artifacts/task-assets`. Each worker directory in the run retains only `input-assets.json`; `batch.toml.input_assets` binds the complete input tree. TSV `input_dir` identifies the input record directory and must not be used directly as the Bohr CLI upload directory.
+`BohrJobSpec.parameters.input_assets_manifest` points to a `tricycle.asset-input/v1` or v2 manifest for batches bound to a training protocol. Those model-task batches publish worker inputs to `artifacts/task-assets`; each worker run directory retains `input-assets.json`, and `batch.toml.input_assets` binds the input tree. Generic batches without a training protocol, including processing tasks, and DPA/Gaussian preparation and rescue keep complete worker inputs directly in their run directories. Their TSV `input_dir` is the validated Bohr CLI upload directory; they do not use `artifacts/task-assets`.
 
 After verifying shared assets, the CLI adapter assembles independent inputs in a temporary directory, calls submission, and cleans up on both success and failure. New records do not require `input_directory`; existing records can use it for an overlay of differing files. Before submission, the method, complete input tree, and manifest bindings are verified. Rescue resolves original tasks and models from the same references and generates current worker launch scripts. Existing physical input directories remain readable; historical runs are not automatically migrated. Preparation stays offline. The CLI still uploads all required inputs per job; local sharing does not imply remote caching across jobs.
 

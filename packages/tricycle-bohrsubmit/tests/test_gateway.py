@@ -91,6 +91,26 @@ class BohrCliGatewayTests(unittest.TestCase):
         )
         self.assertIsNone(BohrCliGateway._group_id('{"ok":true,"data":{"jobGroupId":11}}'))
 
+    def test_group_creation_accepts_current_and_legacy_command_paths(self) -> None:
+        gateway = BohrCliGateway(
+            BohrCliConfig(retry_delay=0, retry_jitter=0), environ={}
+        )
+        created = '{"ok":true,"data":{"bohrJobGroupId":22}}'
+        with patch.object(gateway, "_run", return_value=created) as run:
+            self.assertEqual(gateway.create_job_group("batch", "123"), "22")
+        self.assertEqual(run.call_args.args[0][:2], ["job-group", "create"])
+
+        with patch.object(
+            gateway,
+            "_run",
+            side_effect=[BohrGatewayError('unknown command "job-group"'), created],
+        ) as run:
+            self.assertEqual(gateway.create_job_group("batch", "123"), "22")
+        self.assertEqual(
+            [call.args[0][:2] for call in run.call_args_list],
+            [["job-group", "create"], ["job_group", "create"]],
+        )
+
     def test_status_and_download_use_current_bohr_cli_commands(self) -> None:
         gateway = BohrCliGateway(
             BohrCliConfig(retry_delay=0, retry_jitter=0),
@@ -310,6 +330,7 @@ def test_shared_inputs_are_expanded_only_for_upload_and_cleaned(tmp_path: Path) 
     paths = []
 
     def upload(args: list[str], *, mode: str) -> str:
+        assert "--yes" in args
         directory = Path(args[args.index("--input_directory") + 1])
         paths.append(directory)
         assert directory != overlay
@@ -359,7 +380,7 @@ def test_shared_directory_views_upload_as_independent_writable_files(tmp_path: P
     assert (resolve_tree(ref) / "weights.pt").read_bytes() == b"input weights"
 
 
-def test_reference_only_batch_submits_original_inputs_and_cleans_on_failure(tmp_path: Path) -> None:
+def test_run_local_batch_submits_original_inputs_and_preserves_them_on_failure(tmp_path: Path) -> None:
     from tricycle_bohrsubmit.lifecycle import job_for_row, read_submit_rows
     from tricycle_bohrsubmit.models import BatchRequest
     from tricycle_bohrsubmit.staging import stage_batch
@@ -371,11 +392,12 @@ def test_reference_only_batch_submits_original_inputs_and_cleans_on_failure(tmp_
         "workers": 1, "project_id": "1", "machine_type": "cpu",
     })
     run = stage_batch(request, run_id="compact", workdir=tmp_path, dry_run=True).run_dir
-    assert not list(run.rglob("*.sh"))
-    assert not list(run.glob("worker-*/tasks"))
+    assert (run / "worker-000/run_worker.sh").is_file()
+    assert len(list(run.glob("worker-*/tasks/*.toml"))) == 1
     assert not any(p.is_symlink() for p in run.rglob("*"))
+    assert not (tmp_path / "artifacts/task-assets").exists()
     job = job_for_row(run, read_submit_rows(run)[0])
-    assert "input_directory" not in job.parameters
+    assert job.parameters["input_directory"] == str(run / "worker-000")
     gateway = BohrCliGateway(BohrCliConfig(submit_retry_mode="none"), environ={})
     uploaded = []
 
@@ -392,11 +414,12 @@ def test_reference_only_batch_submits_original_inputs_and_cleans_on_failure(tmp_
         BohrGatewayError, match="upload interrupted"
     ):
         gateway.submit(job)
-    assert uploaded and not uploaded[0].exists()
-    assert (run / "worker-000/input-assets.json").is_file()
+    assert uploaded == [run / "worker-000"]
+    assert (run / "worker-000/run_worker.sh").is_file()
+    assert not (run / "worker-000/input-assets.json").exists()
 
 
-def test_missing_worker_manifest_rejects_before_group_creation(tmp_path: Path) -> None:
+def test_missing_run_local_worker_rejects_before_group_creation(tmp_path: Path) -> None:
     from unittest.mock import Mock
 
     import pytest
@@ -413,8 +436,10 @@ def test_missing_worker_manifest_rejects_before_group_creation(tmp_path: Path) -
         "workers": 1, "project_id": "1", "machine_type": "cpu",
     })
     run = stage_batch(request, run_id="missing", workdir=tmp_path, dry_run=True).run_dir
-    (run / "worker-000/input-assets.json").unlink()
+    import shutil
+
+    shutil.rmtree(run / "worker-000")
     gateway = Mock()
-    with pytest.raises(InvalidRequestError, match="Shared worker input assets rejected"):
+    with pytest.raises(InvalidRequestError, match="Prepared worker input directory differs"):
         BohrSubmitPlugin().submit_prepared(run, gateway, ExecutionContext("submit", tmp_path, False))
     assert not gateway.mock_calls
