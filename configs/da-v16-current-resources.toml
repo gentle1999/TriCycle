@@ -1,0 +1,22 @@
+# Current DA acquisition resource pointer. This is an asset binding, not an
+# executable job request. New runs must copy the actual paths and hashes into
+# their own immutable request and run records after verification.
+schema = "tricycle.da-campaign-resources/v1"
+
+[space]
+manifest = "artifacts/datasets/da-v16-1000x1000-20261130/manifest.json"
+manifest_sha256 = "1d5b9340b31bd0c0fe99aba00ec6d7759b8d8fbf6464835cc7dca6dd51608156"
+ene_table = "artifacts/datasets/da-v16-1000x1000-20261130/selected-ene.csv"
+diene_table = "artifacts/datasets/da-v16-1000x1000-20261130/selected-diene.csv"
+selected_pairs = "artifacts/datasets/da-v16-1000x1000-20261130/pairs.csv"
+enumerated_routes = "artifacts/datasets/da-v16-1000x1000-20261130/routes.csv"
+accepted_substrate_coverage = "artifacts/datasets/da-v16-1000x1000-20261130/accepted-substrate-coverage.csv"
+
+[model]
+manifest = "artifacts/model-assets/rits-dpa-v16-20261130/manifest.json"
+manifest_sha256 = "c516de5a06eedb4e8bf1f4981ecccb9ec14c9f270d5ac2db58a932605fc5811b"
+rits_checkpoint = "artifacts/model-assets/rits-dpa-v16-20261130/last.ckpt"
+dpa_weights = "artifacts/model-assets/rits-dpa-v16-20261130/dpa-frozen-model.pth"
+
+[training_data]
+manifest = "artifacts/datasets/rits-dpa-v16-20261127/manifest.json"

@@ -2283,12 +2283,14 @@ name = "tricycle-bohrsubmit"
 version = "0.1.0"
 source = { editable = "packages/tricycle-bohrsubmit" }
 dependencies = [
+    { name = "rdkit" },
     { name = "tricycle-bohr" },
     { name = "tricycle-core" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "rdkit", specifier = "==2026.3.5" },
     { name = "tricycle-bohr", editable = "packages/tricycle-bohr" },
     { name = "tricycle-core", editable = "packages/tricycle-core" },
 ]
@@ -2355,11 +2357,19 @@ gfnff = [
     { name = "ase" },
     { name = "gfnff", marker = "python_full_version < '3.14'" },
 ]
+product-backward = [
+    { name = "ase" },
+    { name = "gfnff", marker = "python_full_version < '3.14'" },
+    { name = "joblib" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "ase", marker = "extra == 'gfnff'", specifier = ">=3.28.0" },
+    { name = "ase", marker = "extra == 'product-backward'", specifier = ">=3.28.0" },
     { name = "gfnff", marker = "python_full_version < '3.14' and extra == 'gfnff'", specifier = ">=0.1.1" },
+    { name = "gfnff", marker = "python_full_version < '3.14' and extra == 'product-backward'", specifier = ">=0.1.1" },
+    { name = "joblib", marker = "extra == 'product-backward'", specifier = ">=1.5.3" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "rdkit", specifier = ">=2024.3.1" },
     { name = "scikit-learn", marker = "extra == 'clustering'", specifier = ">=1.7,<2" },
@@ -2367,7 +2377,7 @@ requires-dist = [
     { name = "tricycle-core", editable = "packages/tricycle-core" },
     { name = "tricycle-rits", editable = "packages/tricycle-rits" },
 ]
-provides-extras = ["clustering", "gfnff"]
+provides-extras = ["product-backward", "clustering", "gfnff"]
 
 [[package]]
 name = "tricycle-rits"
@@ -2393,6 +2403,13 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+acquisition = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "rdkit" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 regression = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -2407,7 +2424,10 @@ replay = [
 
 [package.metadata]
 requires-dist = [
+    { name = "numpy", marker = "extra == 'acquisition'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'regression'", specifier = ">=2,<3" },
+    { name = "rdkit", marker = "extra == 'acquisition'", specifier = ">=2024.3.1" },
+    { name = "scipy", marker = "extra == 'acquisition'", specifier = ">=1.17,<2" },
     { name = "tricycle-bohr", marker = "extra == 'replay'", editable = "packages/tricycle-bohr" },
     { name = "tricycle-bohrsubmit", marker = "extra == 'replay'", editable = "packages/tricycle-bohrsubmit" },
     { name = "tricycle-core", editable = "packages/tricycle-core" },
@@ -2415,7 +2435,7 @@ requires-dist = [
     { name = "tricycle-sar", marker = "extra == 'replay'", editable = "packages/tricycle-sar" },
     { name = "tricycle-sar", extras = ["literature", "bee"], marker = "extra == 'regression'", editable = "packages/tricycle-sar" },
 ]
-provides-extras = ["replay", "regression"]
+provides-extras = ["acquisition", "replay", "regression"]
 
 [[package]]
 name = "tricycle-sar"
