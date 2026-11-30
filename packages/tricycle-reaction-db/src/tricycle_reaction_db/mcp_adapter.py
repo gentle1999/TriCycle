@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
 from http.client import IncompleteRead, RemoteDisconnected
@@ -58,6 +59,7 @@ _MCP_RATE_LIMIT_RETRIES = 8
 _MCP_MAX_RETRY_AFTER_SECONDS = 60.0
 _BATCH_MAX_FILES = 64
 _BATCH_MAX_BYTES = 64 * 1024 * 1024
+_BATCH_UPLOAD_WORKERS = 4
 _RITS_MCP_GEOMETRY_PAGE_SIZE = 64
 _RXNRESID_THERMO_ALIAS_BATCH_SIZE = 24
 _QUEUE_ACCEPTED_STATUSES = frozenset(
@@ -705,9 +707,10 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
         errors: list[str] = []
         queue_batch_count = 0
         upload_groups = self._upload_groups(upload_files_to_submit)
-        for group_index, group in enumerate(upload_groups):
-            try:
-                batch, items, client_ids = self._upload_one_batch(
+        with ThreadPoolExecutor(max_workers=_BATCH_UPLOAD_WORKERS) as executor:
+            futures = [
+                executor.submit(
+                    self._upload_one_batch,
                     project_id=project_id,
                     request=request,
                     manifest=manifest,
@@ -717,59 +720,64 @@ class McpReactionDatabaseAdapter(ReactionDatabaseAdapter):
                     group_index=group_index,
                     group_count=len(upload_groups),
                 )
-            except (InvalidRequestError, OSError, ReactionDatabaseMcpError) as exc:
-                failed_count += len(group)
-                errors.append(f"batch {group_index + 1}: {exc}")
-                continue
-
-            batch_id = self._required_identifier(batch, "upload batch", ("id", "batch_id"))
-            queue_batch_count += 1
-            batch_status = self._status_value(batch) or "unknown"
-            queue_batch_status_counts[batch_status] = (
-                queue_batch_status_counts.get(batch_status, 0) + 1
-            )
-            items_by_client_id = {
-                str(item.get("client_file_id")): item
-                for item in items
-                if isinstance(item, Mapping) and item.get("client_file_id")
-            }
-            uploaded_count += len(items_by_client_id)
-            for upload_file in group:
-                client_file_id = client_ids[upload_file.relative_path]
-                item = items_by_client_id.get(client_file_id)
-                if item is None:
-                    failed_count += 1
-                    errors.append(
-                        f"{upload_file.relative_path}: batch response omitted client_file_id"
-                    )
+                for group_index, group in enumerate(upload_groups)
+            ]
+            for group_index, (group, future) in enumerate(zip(upload_groups, futures, strict=True)):
+                try:
+                    batch, items, client_ids = future.result()
+                except (InvalidRequestError, OSError, ReactionDatabaseMcpError) as exc:
+                    failed_count += len(group)
+                    errors.append(f"batch {group_index + 1}: {exc}")
                     continue
-                item_id = self._required_identifier(
-                    item,
-                    "upload batch item",
-                    ("id", "item_id", "client_file_id"),
+
+                batch_id = self._required_identifier(batch, "upload batch", ("id", "batch_id"))
+                queue_batch_count += 1
+                batch_status = self._status_value(batch) or "unknown"
+                queue_batch_status_counts[batch_status] = (
+                    queue_batch_status_counts.get(batch_status, 0) + 1
                 )
-                item_status = self._status_value(item) or "unknown"
-                queue_item_status_counts[item_status] = (
-                    queue_item_status_counts.get(item_status, 0) + 1
-                )
-                queue_submissions.append(
-                    {
-                        "relative_path": upload_file.relative_path,
-                        "batch_id": batch_id,
-                        "item_id": item_id,
-                        "item_status": item_status,
-                        "batch_status": batch_status,
-                    }
-                )
-                if item_status in _QUEUE_ACCEPTED_STATUSES:
-                    accepted_count += 1
-                else:
-                    failed_count += 1
-                    status_kind = "failed" if item_status in _QUEUE_FAILED_STATUSES else "unrecognized"
-                    errors.append(
-                        f"{upload_file.relative_path}: database queue item status={item_status}"
-                        f" ({status_kind})"
+                items_by_client_id = {
+                    str(item.get("client_file_id")): item
+                    for item in items
+                    if isinstance(item, Mapping) and item.get("client_file_id")
+                }
+                uploaded_count += len(items_by_client_id)
+                for upload_file in group:
+                    client_file_id = client_ids[upload_file.relative_path]
+                    item = items_by_client_id.get(client_file_id)
+                    if item is None:
+                        failed_count += 1
+                        errors.append(
+                            f"{upload_file.relative_path}: batch response omitted client_file_id"
+                        )
+                        continue
+                    item_id = self._required_identifier(
+                        item,
+                        "upload batch item",
+                        ("id", "item_id", "client_file_id"),
                     )
+                    item_status = self._status_value(item) or "unknown"
+                    queue_item_status_counts[item_status] = (
+                        queue_item_status_counts.get(item_status, 0) + 1
+                    )
+                    queue_submissions.append(
+                        {
+                            "relative_path": upload_file.relative_path,
+                            "batch_id": batch_id,
+                            "item_id": item_id,
+                            "item_status": item_status,
+                            "batch_status": batch_status,
+                        }
+                    )
+                    if item_status in _QUEUE_ACCEPTED_STATUSES:
+                        accepted_count += 1
+                    else:
+                        failed_count += 1
+                        status_kind = "failed" if item_status in _QUEUE_FAILED_STATUSES else "unrecognized"
+                        errors.append(
+                            f"{upload_file.relative_path}: database queue item status={item_status}"
+                            f" ({status_kind})"
+                        )
 
         status = "submitted" if failed_count == 0 else "failed"
         metadata: dict[str, object] = {

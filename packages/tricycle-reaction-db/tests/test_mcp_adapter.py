@@ -5,6 +5,7 @@ import io
 import json
 import os
 import threading
+import time
 import unittest
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -483,6 +484,59 @@ class McpReactionDatabaseAdapterTests(unittest.TestCase):
 
     def test_batch_upload_records_rejected_queue_items(self) -> None:
         self._check_batch_upload(reject_second=True)
+
+    def test_multiple_upload_groups_run_concurrently_with_ordered_receipt(self) -> None:
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            logs = root / "downloads"
+            logs.mkdir()
+            for name in ("a", "b", "c", "d"):
+                (logs / f"{name}.log").write_text(name, encoding="utf-8")
+            request = self._request(root)
+            manifest = request.resolve_batch()
+            adapter = self._adapter()
+            upload_files, archive_sha256 = adapter._build_upload_files(manifest)
+            lock = threading.Lock()
+            active = 0
+            max_active = 0
+
+            def fake_upload_one_batch(**kwargs: Any) -> tuple[dict[str, str], list[dict[str, str]], dict[str, str]]:
+                nonlocal active, max_active
+                group = kwargs["group"]
+                group_index = kwargs["group_index"]
+                with lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                time.sleep(0.02)
+                with lock:
+                    active -= 1
+                client_ids = {item.relative_path: item.relative_path for item in group}
+                items = [
+                    {"id": f"item-{group_index}", "client_file_id": item.relative_path, "status": "staged"}
+                    for item in group
+                ]
+                return {"id": f"batch-{group_index}", "status": "active"}, items, client_ids
+
+            adapter._upload_one_batch = fake_upload_one_batch  # type: ignore[method-assign]
+            with patch("tricycle_reaction_db.mcp_adapter._BATCH_MAX_FILES", 1):
+                receipt = adapter._ingest_with_batch_upload(
+                    request=request,
+                    manifest=manifest,
+                    project_id="project-001",
+                    archive_sha256=archive_sha256,
+                    idempotency_key="test-key",
+                    upload_files_to_submit=list(upload_files),
+                    existing_count=0,
+                    reused_project=False,
+                )
+
+        self.assertGreater(max_active, 1)
+        self.assertEqual(receipt.accepted_log_count, 4)
+        self.assertEqual(receipt.metadata["queue_batch_count"], 4)
+        self.assertEqual(
+            [Path(item["relative_path"]).name for item in receipt.metadata["queue_submissions"]],
+            ["a.log", "b.log", "c.log", "d.log"],
+        )
 
     def _check_batch_upload(self, *, reject_second: bool) -> None:
         rest_paths: list[str] = []
