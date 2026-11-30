@@ -7,6 +7,8 @@ description: "Plan one new reaction-database project from exactly one Bohr calcu
 
 Each request permits one new database project and exactly one prepared calculation batch. The adapter first creates the project, then imports recursively discovered `*.log` files under `logs_dir`. For substrate Gaussian and ORCA results, set `batch.file_suffixes = [".log", ".orcaout"]`. A mixed historical batch must preserve platform and source run paths in its staged relative paths and retain a selection manifest. Successful results must contain the database-generated `project_id`; a local slug is not a project ID. Do not append a second batch to the same request.
 
+For a substrate result project, stage only Gaussian Opt+Freq outputs accepted by the campaign's full, strictly positive frequency gate. Stage an ORCA single point only when its corresponding Gaussian output is accepted and the ORCA status is accepted. Keep imaginary-frequency, incomplete, and rejected attempts in the source run records and an exclusion audit, outside the accepted-result database project. Reconcile the staged identities against the frozen substrate space before live import.
+
 Record `provenance.workflow` and `provenance.initial_guess_source`; Bohr batches also require `bohr_job_group_id` and `bohr_project_id`. The default directory is `downloads/`. Selection is limited to logs: `.gjf`, `.json`, `.xyz`, and worker `.out` files are not uploaded.
 
 Review output count, total bytes, batch fingerprint, selected suffixes, and project metadata in the dry-run plan:
