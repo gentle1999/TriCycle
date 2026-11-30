@@ -1,5 +1,5 @@
-molecular_dir = "reports/da-molecular-space/2026-10-26-zinc-reference-pca-umap"
-output_dir = "reports/da-pair-space/2026-10-26-zinc-reference"
+molecular_dir = "reports/zinc-screening/2026-11-04-v15-212828/molecular-space"
+output_dir = "reports/zinc-screening/2026-11-04-v15-212828/cartesian-pair-space"
 pair_sample = 50000
 random_seed = 42
 clusters = 40

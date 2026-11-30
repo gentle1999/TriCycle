@@ -62,3 +62,9 @@ def test_fingerprints_preserve_stereo_and_remove_atom_maps_without_merging_graph
     z = characterize(('F/C=C\\F', 3, 2048, True))
     assert e[0] != z[0] and not np.array_equal(e[1], z[1])
     assert characterize(('not-a-molecule', 3, 2048, True)) is None
+
+
+def test_report_rotatable_bonds_include_amide_bond_under_nonstrict_definition() -> None:
+    result = characterize(('CCNC(=O)CC', 3, 2048, True))
+    # NonStrict includes the amide C-N bond, in addition to the two adjacent rotors.
+    assert result[2][-1] == 3

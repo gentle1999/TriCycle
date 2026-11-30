@@ -112,7 +112,8 @@ def characterize(arguments: tuple[str, int, int, bool]) -> Any:
     fp = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=bits, includeChirality=chirality)
     values = [mol.GetNumHeavyAtoms(), cast(Any, Descriptors).MolWt(mol), cast(Any, Crippen).MolLogP(mol),
               rdMolDescriptors.CalcTPSA(mol), rdMolDescriptors.CalcNumRings(mol),
-              rdMolDescriptors.CalcNumRotatableBonds(mol)]
+              rdMolDescriptors.CalcNumRotatableBonds(
+                  mol, rdMolDescriptors.NumRotatableBondsOptions.NonStrict)]
     return identity, fp.GetFingerprintAsNumPy(mol), values
 
 
@@ -214,6 +215,7 @@ def prepare(request: Path) -> Path:
     dump(output / 'preparation.json', {
         'populations': populations, 'groups': group_counts, 'unique_molecules': len(molecule_list),
         'invalid_sample_rows': len(invalid), 'source_bindings': bindings,
+        'descriptor_definitions': {'rotatable_bonds': 'Whole-molecule RDKit NonStrict'},
         'identity': 'Canonical isomeric graph; atom maps removed, source stereo/isotopes/charges/fragments retained',
         'fit_scope': 'Unique valid molecules in the uniform ZINC inventory-record training sample only',
         'roles': 'Separate single-molecule ene and diene projections in one shared ZINC reference frame',

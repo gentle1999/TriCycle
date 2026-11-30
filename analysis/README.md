@@ -7,6 +7,15 @@ New analysis outputs belong in `reports/<topic>/<report-id>/`, outside source ru
 | Location | Contents |
 | --- | --- |
 | `report_figures.py` | Consistent academic layouts for published five-fold, sampling, and language-policy report figures |
+| `rits_geometry_comparison.py` | Matched checkpoint geometry diagnostics using an explicit native RitS source/runtime; never changes acceptance policy |
+| `rits_representative_structures.py` | Deterministically select and render raw RitS 3D examples and corresponding 2D substrates from an existing sample-level comparison |
+| `product_backward_failure_audit.py` | Frozen result snapshots, substrate descriptors, matched-pair outcomes and molecular structure galleries; exploratory only, without changing screening or execution |
+| `substrate_gaussian_cost_scaling.py` | Read-only Gaussian log timing collection and four offline atom-count cost scaling figures |
+| `substrate_orca_cost_scaling.py` | Completed Bohr ORCA single-point timing fit and HPC-transfer comparison figure |
+| `substrate_space_size_distributions.py` | Complete screened-stock ene/diene atom-count histograms and heavy-atom cutoff distributions |
+| `selected_substrate_distributions.py` | Source-bound selected-cohort figures and a single Markdown report with all 2,000 molecular drawings |
+| `substrate_hpc_capacity_curve.py` | Offline 90-day concurrent-core curve against an HPC weekly core-hour quota |
+| `campaign_scope_p95_cost_revision.py` | Reweight frozen asymmetric-P95 substrate picks to 1,000 per role and project TS/product core-hour scenarios |
 | `sar/figures.py` | Five-fold MAE, OOF parity, absolute-error CDF, and GT distribution plots |
 | `sar/distributions.py` | Descriptive statistics for overall GT, within-group residuals, and group-mean residuals |
 | `sar/distribution_figures.py` | Publication layouts, captions, and provenance for GT distributions |

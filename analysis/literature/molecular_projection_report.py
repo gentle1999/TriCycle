@@ -200,7 +200,10 @@ def render(output: Path) -> None:
               '## Sampling checks', '',
               f'Maximum descriptor KS distance against disjoint audit samples: **{audit["maximum_descriptor_ks_distance"]:.4f}**. '
               f'Maximum standardized mean difference: **{audit["maximum_standardized_mean_difference"]:.4f}**. '
-              'Descriptors are heavy-atom count, molecular weight, logP, TPSA, ring count and rotatable bonds.', '',
+              'Descriptors are heavy-atom count, molecular weight, logP, TPSA, ring count and rotatable bonds. '
+              'Rotatable-bond definition: '
+              + preparation.get('descriptor_definitions', {}).get('rotatable_bonds', 'RDKit default (historical snapshot)')
+              + '.', '',
               'Screened structural-class total-variation distance from the complete population: '
               + ', '.join(f'{role} **{value:.4f}**' for role, value in audit['screened_class_total_variation'].items()) + '.', '',
               audit['interpretation'], '', '[Descriptor checks](sampling-descriptor-audit.csv) | '

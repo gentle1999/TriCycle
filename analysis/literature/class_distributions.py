@@ -20,7 +20,8 @@ CENTERS = {'CC_double': 'C=C', 'CN_double': 'C=N', 'NN_double': 'N=N', 'CC_tripl
 RINGS = {'acyclic': 'Non-ring bond; no ring endpoint', 'endocyclic': 'Ring bond',
          'exocyclic': 'Non-ring bond; one ring endpoint', 'inter_ring': 'Non-ring bond; two ring endpoints',
          '000': '000 · no core ring bonds', '001': '001 / 100 · one terminal ring bond',
-         '010': '010 · central ring bond only', '101': '101 · both terminal ring bonds',
+         '010': '010 · central ring bond only', '011': '011 / 110 · central + one terminal',
+         '101': '101 · both terminal ring bonds',
          '111': '111 · all three core bonds in rings'}
 
 
@@ -327,13 +328,13 @@ Alt text: A two-row overview compares the reaction-center, substitution-connecti
 
 ## Complete primary class distributions
 
-All occupied classes are plotted in ranked order: one ene page and three diene pages. Every page retains the full-role denominator and a shared horizontal scale within that role. Nonzero percentages smaller than 0.001% are labeled as such; exact values and counts are available in the table. Empty theoretical cells appear only in the complete proportion CSV.
+All occupied classes are plotted in ranked order across {len(complete_pages)} pages. Every page retains the full-role denominator and a shared horizontal scale within that role. Nonzero percentages smaller than 0.001% are labeled as such; exact values and counts are available in the table. Empty theoretical cells appear only in the complete proportion CSV.
 
-Alt text: Four pages of horizontal bars enumerate every occupied structural class, including small classes that are grouped in the summary figure.
+Alt text: {len(complete_pages)} pages of horizontal bars enumerate every occupied structural class, including small classes that are grouped in the summary figure.
 
 ## Rank-abundance distribution
 
-Every nonempty class is plotted at its descending abundance rank using its full-role percentage. The shared vertical axis is logarithmic so rare nonzero classes remain distinguishable. Zero cells are retained in the proportion table and omitted from the log plot. Alt text: Two point-and-line curves show all 25 ene and 153 diene classes, from their largest shares down to very small classes on a labeled logarithmic percentage axis.
+Every nonempty class is plotted at its descending abundance rank using its full-role percentage. The shared vertical axis is logarithmic so rare nonzero classes remain distinguishable. Zero cells are retained in the proportion table and omitted from the log plot. Alt text: Two point-and-line curves show all {len(ranked(rows, 'ene'))} ene and {len(ranked(rows, 'diene'))} diene classes, from their largest shares down to very small classes on a labeled logarithmic percentage axis.
 
 No error bars or confidence intervals are shown: these are descriptive counts of the complete fixed snapshot, with no inferential sampling model. No chemical reaction-rate, novelty or representativeness claim is implied. Styling is generic and not verified against any journal guideline.
 '''
@@ -375,9 +376,9 @@ Percentages use all distinct admitted stereoisomers within each role: ene N = {t
 
 - [Rank-abundance PDF](all-class-rank-abundance.pdf)
 - [Rank-to-class lookup](ranked-class-proportions.csv)
-- [All occupied classes, four-page PDF](all-primary-class-proportions.pdf)
-- [All 672 theoretical cells, including zero shares](class-proportions.csv)
-- [All 178 occupied classes](nonempty-class-proportions.csv)
+- [All occupied classes, {len(complete_pages)}-page PDF](all-primary-class-proportions.pdf)
+- [All {len(rows)} theoretical cells, including zero shares](class-proportions.csv)
+- [All {sum(r['stereoisomers'] > 0 for r in rows)} occupied classes](nonempty-class-proportions.csv)
 - [Structural feature proportions](structural-feature-proportions.csv)
 - [Data plotted in the summary](summary-plotted-data.csv)
 - [Caption, label definitions and alternative text](captions-and-alt-text.md)
